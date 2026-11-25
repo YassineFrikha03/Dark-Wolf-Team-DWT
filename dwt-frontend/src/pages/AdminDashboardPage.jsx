@@ -65,6 +65,7 @@ import { CyberToast } from '../components/CyberToast';
 import CustomGearAdminSection from '../components/CustomGearAdminSection';
 import SponsorsAdminSection from '../components/SponsorsAdminSection';
 import CustomizerModal from '../customizer/CustomizerModal';
+import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { useAuth } from '../context/AuthContext';
@@ -2461,10 +2462,14 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const pendingAppsCount = recruitmentList.filter(a => a.status === 'pending').length;
   const totalUnreadMessages = conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0) + contactUnreadCount;
 
+  const totalHighlightsCount = matches.reduce((acc, m) => acc + (m.analysis?.highlights?.length || 0), 0);
+
   const sidebarLinks = [
     { label: 'Tableau de Bord', icon: <LayoutDashboard size={18} /> },
     { label: 'Recrutement & Tests', icon: <UserCheck size={18} />, badge: pendingAppsCount },
     { label: 'Gestion des Joueurs', icon: <Users size={18} /> },
+    { label: 'Tournois', icon: <Trophy size={18} /> },
+    { label: 'Analyses & Highlights', icon: <Film size={18} />, badge: totalHighlightsCount || undefined },
     { label: 'Compte à Rebours', icon: <Timer size={18} />, badge: activeCountdown?.isActive ? 'Actif' : undefined },
     { label: 'Affiches Cinématiques', icon: <SlidersHorizontal size={18} />, badge: slidesList.length },
     { label: 'Sponsors & Marques', icon: <Shield size={18} /> },
@@ -2474,7 +2479,6 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     { label: 'Boutique & Ventes', icon: <ShoppingBag size={18} /> },
     { label: 'Studio Custom', icon: <Palette size={18} />, badge: customGearList.length },
     { label: 'Messagerie & Contact', icon: <MessageSquare size={18} />, badge: totalUnreadMessages },
-    { label: 'Tournois', icon: <Trophy size={18} /> },
     { label: 'Actualités', icon: <FileText size={18} /> },
     { label: 'Paramètres', icon: <Settings size={18} /> },
   ];
@@ -5862,13 +5866,23 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                     Programmez vos tournois, lancez les diffusions LIVE en direct et ajustez les scores affichés sur le site.
                   </div>
                 </div>
-                <button 
-                  className="btn-rejoindre" 
-                  style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 18px', cursor: 'pointer' }}
-                  onClick={handleOpenCreateMatch}
-                >
-                  <Plus size={16} /> Programmer un Match
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-secondaire"
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', cursor: 'pointer' }}
+                    onClick={() => setActiveNav('Analyses & Highlights')}
+                  >
+                    <Film size={15} color="#ff4d4d" />
+                    <span>Studio Highlights ({totalHighlightsCount})</span>
+                  </button>
+                  <button 
+                    className="btn-rejoindre" 
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 18px', cursor: 'pointer' }}
+                    onClick={handleOpenCreateMatch}
+                  >
+                    <Plus size={16} /> Programmer un Match
+                  </button>
+                </div>
               </div>
 
               {/* Quick Status Stats */}
@@ -6106,6 +6120,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
             </div>
           );
         })()}
+
+          {/* TAB: ANALYSES & HIGHLIGHTS */}
+          {activeNav === 'Analyses & Highlights' && (
+            <MatchHighlightsAdminSection
+              matches={matches}
+              onRefreshMatches={fetchAllData}
+              showToast={showToast}
+              openConfirm={openConfirm}
+            />
+          )}
 
           {/* TAB 6: ACTUALITES */}
           {activeNav === 'Actualités' && (

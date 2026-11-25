@@ -63,7 +63,79 @@ const matchSchema = new mongoose.Schema(
         type: String,
         trim: true
       }
-    ]
+    ],
+    analysis: {
+      analyzedAt: {
+        type: Date
+      },
+      summary: {
+        type: String,
+        default: ''
+      },
+      mvp: {
+        gamertag: { type: String, default: '' },
+        rating: { type: Number, default: 0 },
+        reason: { type: String, default: '' }
+      },
+      roundsOrMaps: [
+        {
+          mapName: { type: String, default: 'Map 1' },
+          scoreDWT: { type: Number, default: 0 },
+          scoreOpponent: { type: Number, default: 0 },
+          winner: { type: String, default: 'DWT' },
+          duration: { type: String, default: '' }
+        }
+      ],
+      keyEvents: [
+        {
+          time: { type: String, default: '' },
+          title: { type: String, default: '' },
+          description: { type: String, default: '' },
+          type: {
+            type: String,
+            enum: ['clutch', 'ace', 'defuse', 'first_blood', 'eco_win', 'tactical_pause'],
+            default: 'clutch'
+          }
+        }
+      ],
+      playerStats: [
+        {
+          gamertag: { type: String, required: true },
+          team: { type: String, enum: ['DWT', 'opponent'], default: 'DWT' },
+          agentOrChampion: { type: String, default: '' },
+          kills: { type: Number, default: 0 },
+          deaths: { type: Number, default: 0 },
+          assists: { type: Number, default: 0 },
+          rating: { type: Number, default: 1.0 },
+          adr: { type: Number, default: 0 },
+          acs: { type: Number, default: 0 },
+          headshotPct: { type: Number, default: 0 },
+          firstBloods: { type: Number, default: 0 },
+          mvpBadge: { type: Boolean, default: false }
+        }
+      ],
+      highlights: [
+        {
+          highlightId: { type: String, required: true },
+          title: { type: String, required: true },
+          description: { type: String, default: '' },
+          duration: { type: String, default: '00:45' },
+          videoUrl: { type: String, default: '' },
+          thumbnailUrl: { type: String, default: '' },
+          clipTimestamp: { type: String, default: '' },
+          player: { type: String, default: '' },
+          impactScore: { type: Number, default: 90 },
+          category: { type: String, default: 'Clutch' },
+          isPublishedToVideos: { type: Boolean, default: false },
+          publishedVideoId: { type: mongoose.Schema.Types.ObjectId, ref: 'Video' },
+          isPublishedToNews: { type: Boolean, default: false },
+          publishedNewsId: { type: mongoose.Schema.Types.ObjectId, ref: 'News' },
+          isPublishedToYoutube: { type: Boolean, default: false },
+          youtubeUrl: { type: String, default: '' },
+          publishedAt: { type: Date }
+        }
+      ]
+    }
   },
   { timestamps: true }
 );

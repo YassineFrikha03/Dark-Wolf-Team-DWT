@@ -1,39 +1,89 @@
 import React, { useState, useEffect } from 'react';
-import { X, Play, Radio, Volume2, VolumeX, Eye, Share2, Flame, Award, Calendar, Trophy, MessageSquare } from 'lucide-react';
+import {
+  X,
+  Play,
+  Radio,
+  Eye,
+  Share2,
+  Flame,
+  Award,
+  Calendar,
+  Trophy,
+  MessageSquare,
+  Zap,
+  Target,
+  Crosshair,
+  Shield,
+  Activity,
+  Sparkles,
+  ExternalLink,
+  Film,
+  Check,
+  Clock,
+  ChevronRight,
+  TrendingUp,
+  User
+} from 'lucide-react';
+import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
+import { SOCIAL_LINKS } from '../config/socialLinks';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const [reactions, setReactions] = useState([]);
-  const [activeTab, setActiveTab] = useState('stream'); // 'stream', 'lineup', 'info'
   const [cheerCount, setCheerCount] = useState(1280);
   const [hasCheered, setHasCheered] = useState(false);
   const [copied, setCopied] = useState(false);
-
   const [showChat, setShowChat] = useState(false);
 
+  // Analyse et Highlights du match
+  const [analysisData, setAnalysisData] = useState(match?.analysis || null);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+  const [selectedHighlight, setSelectedHighlight] = useState(null);
+  const [statsFilter, setStatsFilter] = useState('ALL'); // 'ALL', 'DWT', 'OPP'
+
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && match?._id) {
       document.body.style.overflow = 'hidden';
       setCheerCount(Math.floor(Math.random() * 800) + 1400);
+
+      if (match.analysis && match.analysis.playerStats && match.analysis.playerStats.length > 0) {
+        setAnalysisData(match.analysis);
+        setSelectedHighlight(null);
+      } else {
+        setLoadingAnalysis(true);
+        API.get(`/matches/${match._id}/analysis`)
+          .then((res) => {
+            if (res.data?.analysis) {
+              setAnalysisData(res.data.analysis);
+            }
+          })
+          .catch((err) => {
+            console.error('Erreur chargement analyse du match :', err);
+          })
+          .finally(() => {
+            setLoadingAnalysis(false);
+          });
+      }
     } else {
       document.body.style.overflow = '';
       setReactions([]);
       setShowChat(false);
+      setSelectedHighlight(null);
     }
-  }, [isOpen]);
+  }, [isOpen, match?._id]);
 
   if (!isOpen || !match) return null;
 
   const isLive = match.status === 'live' || match.isLive;
   const isFinished = match.status === 'finished';
   const oppName = match.opponent || match.t2 || 'Adversaire';
-  const oppCode = oppName.slice(0, 3).toUpperCase();
+  const oppCode = oppName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
   const dwtScore = match.scoreDWT ?? (isLive ? 1 : isFinished ? 2 : 0);
   const oppScore = match.scoreOpponent ?? (isLive ? 0 : isFinished ? 1 : 0);
 
-  const triggerReaction = (emoji, label) => {
+  const triggerReaction = (label) => {
     const newId = Date.now() + Math.random();
-    setReactions((prev) => [...prev, { id: newId, emoji, label, left: Math.floor(Math.random() * 60) + 20 }]);
+    setReactions((prev) => [...prev, { id: newId, label, left: Math.floor(Math.random() * 60) + 20 }]);
     setCheerCount((c) => c + 1);
     setHasCheered(true);
     setTimeout(() => {
@@ -50,7 +100,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const hostname = typeof window !== 'undefined' ? (window.location.hostname || 'localhost') : 'localhost';
   const parentParams = `parent=${hostname}&parent=localhost&parent=127.0.0.1`;
 
-  // Get Twitch channel name if applicable
   const getTwitchChannel = (url, gameName, isMatchLive) => {
     const cleanUrl = (url || '').trim();
     if (cleanUrl.includes('twitch.tv/')) {
@@ -75,11 +124,9 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     ? `https://www.twitch.tv/embed/${twitchChannel}/chat?${parentParams}&darkpopout=true` 
     : null;
 
-  // Convert raw stream URL to embeddable URL
   const getEmbedStreamUrl = (url, gameName, isMatchLive) => {
     const cleanUrl = (url || '').trim();
 
-    // YouTube watch or live
     if (cleanUrl.includes('youtube.com/watch') || cleanUrl.includes('youtu.be/')) {
       let videoId = '';
       if (cleanUrl.includes('v=')) {
@@ -92,7 +139,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       }
     }
 
-    // YouTube Live Channel / Live URL
     if (cleanUrl.includes('youtube.com/live/')) {
       const liveId = cleanUrl.split('youtube.com/live/')[1]?.split('?')[0];
       if (liveId) {
@@ -100,7 +146,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       }
     }
 
-    // Kick.com channel or url
     if (cleanUrl.includes('kick.com/')) {
       const channel = cleanUrl.split('kick.com/')[1]?.split('/')[0]?.split('?')[0];
       if (channel) {
@@ -108,7 +153,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       }
     }
 
-    // Twitch Channel or video
     if (cleanUrl.includes('twitch.tv/')) {
       const channel = cleanUrl.split('twitch.tv/')[1]?.split('/')[0]?.split('?')[0];
       if (channel && channel.length > 0 && channel !== 'twitch.tv') {
@@ -116,17 +160,14 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       }
     }
 
-    // If it's already an embed URL
     if (cleanUrl.startsWith('https://www.youtube.com/embed') || cleanUrl.startsWith('https://player.twitch.tv')) {
       return cleanUrl;
     }
 
-    // Direct Twitch channel name (e.g. "valorant", "eslcs")
     if (cleanUrl && !cleanUrl.includes('://') && !cleanUrl.includes('/')) {
       return `https://player.twitch.tv/?channel=${cleanUrl}&${parentParams}&autoplay=true&muted=false`;
     }
 
-    // If match is LIVE and streamUrl is empty or generic, fallback to official stream for this game
     if (isMatchLive) {
       const g = (gameName || '').toLowerCase();
       let defaultChannel = 'darkw0lfteam';
@@ -140,7 +181,9 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     return null;
   };
 
-  const streamEmbed = getEmbedStreamUrl(match.streamUrl, match.game, isLive);
+  // Déterminer la source vidéo active (Highlight sélectionné ou Flux Principal)
+  const currentVideoSource = selectedHighlight ? selectedHighlight.videoUrl : (match.vodUrl || match.streamUrl);
+  const streamEmbed = getEmbedStreamUrl(currentVideoSource, match.game, isLive);
 
   const formattedDate = match.matchDate
     ? new Date(match.matchDate).toLocaleDateString('fr-FR', {
@@ -152,17 +195,29 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       })
     : match.time || 'Date à confirmer';
 
+  // Statistiques joueurs filtrées
+  const playerStatsList = (analysisData?.playerStats || []).filter((p) => {
+    if (statsFilter === 'DWT') return p.team === 'DWT';
+    if (statsFilter === 'OPP') return p.team === 'opponent';
+    return true;
+  });
+
+  const mvpPlayer = analysisData?.playerStats?.find((p) => p.mvpBadge) || analysisData?.playerStats?.[0];
+  const highlightsList = analysisData?.highlights || [];
+  const roundsOrMaps = analysisData?.roundsOrMaps || [];
+  const keyEvents = analysisData?.keyEvents || [];
+
   return (
     <div
       className="dash-modal-backdrop"
       style={{
         zIndex: 99999,
-        background: 'rgba(3, 5, 10, 0.94)',
-        backdropFilter: 'blur(14px)',
+        background: 'rgba(3, 5, 10, 0.96)',
+        backdropFilter: 'blur(16px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px',
+        padding: '12px',
         position: 'fixed',
         inset: 0,
       }}
@@ -173,31 +228,33 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       <div
         className="dash-modal-box"
         style={{
-          maxWidth: '960px',
-          width: '100%',
-          maxHeight: '92vh',
-          background: '#090d16',
-          border: '1px solid rgba(255, 255, 255, 0.15)',
-          borderRadius: '14px',
+          maxWidth: '1500px',
+          width: '98vw',
+          maxHeight: '94vh',
+          background: '#070a11',
+          border: '1px solid rgba(230, 0, 0, 0.3)',
+          borderRadius: '16px',
           overflowY: 'auto',
           padding: 0,
-          boxShadow: '0 30px 80px -15px rgba(0,0,0,0.95), 0 0 30px rgba(255, 255, 255, 0.05)',
+          boxShadow: '0 30px 90px -15px rgba(0,0,0,0.95), 0 0 40px rgba(230, 0, 0, 0.15)',
           position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
         }}
       >
-        {/* Floating Close Button */}
+        {/* Bouton Fermer */}
         <button
           onClick={onClose}
           style={{
             position: 'absolute',
             top: '16px',
             right: '16px',
-            zIndex: 20,
-            background: 'rgba(10, 14, 24, 0.85)',
+            zIndex: 30,
+            background: 'rgba(10, 14, 24, 0.9)',
             border: '1px solid rgba(255, 255, 255, 0.2)',
             borderRadius: '50%',
-            width: '38px',
-            height: '38px',
+            width: '40px',
+            height: '40px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -206,11 +263,11 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
             transition: 'all 0.2s',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.2)';
-            e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.5)';
+            e.currentTarget.style.background = 'rgba(230, 0, 0, 0.3)';
+            e.currentTarget.style.borderColor = '#e60000';
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.background = 'rgba(10, 14, 24, 0.85)';
+            e.currentTarget.style.background = 'rgba(10, 14, 24, 0.9)';
             e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
           }}
           aria-label="Fermer"
@@ -218,15 +275,15 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
           <X size={18} />
         </button>
 
-        {/* Top Match Header & Scoreboard Banner */}
+        {/* Header Esport & Scoreboard */}
         <div
           style={{
-            padding: '24px 64px 20px 28px',
-            background: 'linear-gradient(180deg, #121826 0%, #090d16 100%)',
+            padding: '20px 70px 18px 24px',
+            background: 'linear-gradient(180deg, #111726 0%, #070a11 100%)',
             borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span
                 style={{
@@ -245,11 +302,11 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                 }}
               >
                 {isLive && <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ff0000', boxShadow: '0 0 10px #ff0000', animation: 'pulse 1.5s infinite' }}></span>}
-                {isLive ? 'EN DIRECT (LIVE NOW)' : isFinished ? 'MATCH TERMINÉ' : 'À VENIR'}
+                {isLive ? 'EN DIRECT (LIVE NOW)' : isFinished ? 'MATCH TERMINÉ - ANALYSE & REPLAY' : 'MATCH À VENIR'}
               </span>
 
               <span style={{ color: '#94a3b8', fontSize: '13px', fontWeight: '600' }}>
-                {match.game} • {match.tournamentName || 'Tournoi Officiel DWT'} • {match.format || 'BO3'}
+                {match.game} • {match.tournamentName || 'Tournoi Officiel DWT'} • Format {match.format || 'BO3'}
               </span>
             </div>
 
@@ -267,7 +324,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     color: '#fff',
                     fontSize: '11px',
                     fontWeight: '800',
-                    padding: '4px 12px',
+                    padding: '5px 14px',
                     borderRadius: '20px',
                     cursor: 'pointer',
                     display: 'flex',
@@ -276,7 +333,8 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     boxShadow: '0 0 10px rgba(230,0,0,0.3)'
                   }}
                 >
-                   Faire un Pronostic (+130 pts)
+                  <Trophy size={13} color="#ff4d4d" />
+                  <span>Pronostic Meute (+130 pts)</span>
                 </button>
               )}
               {isLive && (
@@ -295,43 +353,45 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
               gridTemplateColumns: '1fr auto 1fr',
               alignItems: 'center',
               gap: '20px',
-              padding: '16px 20px',
-              background: 'rgba(0, 0, 0, 0.45)',
+              padding: '14px 20px',
+              background: 'rgba(0, 0, 0, 0.55)',
               borderRadius: '12px',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
             }}
           >
             {/* Dark Wolf Team */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <div
                 style={{
-                  width: '56px',
-                  height: '56px',
+                  width: '52px',
+                  height: '52px',
                   borderRadius: '12px',
-                  background: 'linear-gradient(135deg, rgba(255,255,255,0.08), #07090e)',
-                  border: '1px solid rgba(255,255,255,0.18)',
+                  background: 'linear-gradient(135deg, rgba(230,0,0,0.2), #07090e)',
+                  border: '1px solid rgba(230, 0, 0, 0.4)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: '0 0 20px rgba(0,0,0,0.6)',
+                  boxShadow: '0 0 20px rgba(230,0,0,0.3)',
                 }}
               >
-                <img src="/logo-dwt.png" alt="Dark Wolf Team" style={{ width: '40px', height: '40px', objectFit: 'contain' }} />
+                <img src="/logo-dwt.png" alt="Dark Wolf Team" style={{ width: '38px', height: '38px', objectFit: 'contain' }} />
               </div>
               <div>
-                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '18px', fontWeight: '900', color: '#fff', letterSpacing: '0.05em' }}>
-                  DARK WOLF
+                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff', letterSpacing: '0.05em' }}>
+                  DARK WOLF TEAM
                 </div>
-                <div style={{ fontSize: '12px', color: '#22c55e', fontWeight: '700' }}>ÉQUIPE PRINCIPALE</div>
+                <div style={{ fontSize: '11px', color: '#22c55e', fontWeight: '800', letterSpacing: '0.05em' }}>
+                  ROSTER PRINCIPAL
+                </div>
               </div>
             </div>
 
             {/* Central Score */}
-            <div style={{ textAlign: 'center', minWidth: '130px' }}>
+            <div style={{ textAlign: 'center', minWidth: '150px' }}>
               <div
                 style={{
                   fontFamily: '"Orbitron", monospace',
-                  fontSize: '34px',
+                  fontSize: '32px',
                   fontWeight: '900',
                   color: isLive ? '#ff4444' : '#fff',
                   textShadow: isLive ? '0 0 20px rgba(230,0,0,0.6)' : 'none',
@@ -340,102 +400,265 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
               >
                 {dwtScore} : {oppScore}
               </div>
-              <div style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: '2px' }}>
-                {isLive ? 'Round / Map en cours' : isFinished ? 'Score Final' : formattedDate}
+              <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: '2px' }}>
+                {isLive ? 'Manche en direct' : isFinished ? 'Score Final' : formattedDate}
               </div>
             </div>
 
             {/* Opponent */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '14px' }}>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '18px', fontWeight: '900', color: '#fff', letterSpacing: '0.05em' }}>
+                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff', letterSpacing: '0.05em' }}>
                   {oppName}
                 </div>
-                <div style={{ fontSize: '12px', color: '#94a3b8', fontWeight: '600' }}>Rival Esport</div>
+                <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
+                  ÉQUIPE ADVERSE
+                </div>
               </div>
               <div
                 style={{
-                  width: '56px',
-                  height: '56px',
+                  width: '52px',
+                  height: '52px',
                   borderRadius: '12px',
                   background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '18px',
+                  fontSize: '17px',
                   fontWeight: '900',
                   color: '#fff',
                   fontFamily: '"Orbitron", monospace',
+                  overflow: 'hidden'
                 }}
               >
-                {oppCode}
+                {match.opponentLogo ? (
+                  <img src={getImageUrl(match.opponentLogo)} alt={oppName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                ) : null}
+                <span>{oppCode}</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Main Content Area: Stream Player / Arena Sim */}
-        <div style={{ padding: '24px 28px' }}>
-          {/* Stream Video Container */}
-          {showChat && twitchChatUrl ? (
+        {/* 3-COLUMN BROADCAST THEATER LAYOUT */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '320px minmax(500px, 1fr) 380px',
+            gap: '18px',
+            padding: '20px',
+            flex: 1,
+            alignItems: 'start',
+          }}
+          className="broadcast-theater-grid"
+        >
+          {/* ======================================================== */}
+          {/* COLONNE GAUCHE : DÉTAILS DU MATCH, CARTES & TIMELINE    */}
+          {/* ======================================================== */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Bloc Informations Générales */}
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 310px',
-                height: '470px',
-                background: '#04060a',
-                borderRadius: '12px',
-                overflow: 'hidden',
+                background: '#0b101c',
                 border: '1px solid rgba(255, 255, 255, 0.08)',
-                boxShadow: '0 10px 30px rgba(0,0,0,0.7)',
-                position: 'relative',
+                borderRadius: '12px',
+                padding: '16px',
               }}
             >
-              <div style={{ position: 'relative', height: '100%', background: '#000' }}>
-                {streamEmbed && (
-                  <iframe
-                    src={streamEmbed}
-                    title="DWT Esports Live Stream"
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      border: 'none',
-                    }}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  ></iframe>
-                )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '8px' }}>
+                <Activity size={16} color="#e60000" />
+                <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
+                  DÉTAILS DU MATCH
+                </span>
               </div>
-              <div style={{ height: '100%', borderLeft: '1px solid rgba(255,255,255,0.1)', background: '#0e0e10' }}>
-                <iframe
-                  src={twitchChatUrl}
-                  title="Twitch Chat"
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    border: 'none',
-                  }}
-                ></iframe>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Compétition :</span>
+                  <span style={{ color: '#cbd5e1', fontWeight: '700' }}>{match.tournamentName || 'Tournoi DWT'}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Discipline :</span>
+                  <span style={{ color: '#38bdf8', fontWeight: '800' }}>{match.game}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Date & Heure :</span>
+                  <span style={{ color: '#cbd5e1', fontWeight: '600' }}>{formattedDate}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Format de jeu :</span>
+                  <span style={{ color: '#cbd5e1', fontWeight: '700' }}>{match.format || 'BO3'}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Statut :</span>
+                  <span style={{ color: isFinished ? '#22c55e' : isLive ? '#ff4d4d' : '#38bdf8', fontWeight: '800' }}>
+                    {isFinished ? 'Terminé' : isLive ? 'En direct' : 'À venir'}
+                  </span>
+                </div>
               </div>
             </div>
-          ) : (
+
+            {/* Bloc Décomposition par Carte / Manche */}
+            <div
+              style={{
+                background: '#0b101c',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                padding: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '8px' }}>
+                <Crosshair size={16} color="#e60000" />
+                <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
+                  CARTES & SCORES
+                </span>
+              </div>
+
+              {roundsOrMaps.length === 0 ? (
+                <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center', padding: '12px 0' }}>
+                  Scores par carte en cours d'enregistrement
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {roundsOrMaps.map((rm, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '10px 12px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        border: '1px solid rgba(255, 255, 255, 0.05)',
+                        borderRadius: '8px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '12px', fontWeight: '800', color: '#fff' }}>
+                          {rm.mapName}
+                        </div>
+                        {rm.duration && (
+                          <div style={{ fontSize: '10px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <Clock size={10} />
+                            <span>{rm.duration}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreDWT > rm.scoreOpponent ? '#22c55e' : '#ff4d4d' }}>
+                          {rm.scoreDWT}
+                        </span>
+                        <span style={{ color: '#64748b', fontSize: '12px' }}>-</span>
+                        <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreOpponent > rm.scoreDWT ? '#ff4d4d' : '#94a3b8' }}>
+                          {rm.scoreOpponent}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '9px',
+                            fontWeight: '800',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            background: rm.winner === 'DWT' ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+                            color: rm.winner === 'DWT' ? '#22c55e' : '#f87171',
+                            marginLeft: '4px'
+                          }}
+                        >
+                          {rm.winner === 'DWT' ? 'DWT' : oppCode}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Bloc Chronologie / Moments Clés */}
+            <div
+              style={{
+                background: '#0b101c',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                padding: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '8px' }}>
+                <Zap size={16} color="#e60000" />
+                <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
+                  CHRONOLOGIE TACTIQUE
+                </span>
+              </div>
+
+              {keyEvents.length === 0 ? (
+                <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center', padding: '12px 0' }}>
+                  Moments clés générés dès la fin du match
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {keyEvents.map((evt, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        borderLeft: '2px solid #e60000',
+                        paddingLeft: '10px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '2px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#ff4d4d', fontSize: '11px', fontWeight: '800', fontFamily: '"Orbitron", monospace' }}>
+                          {evt.time}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '9px',
+                            fontWeight: '800',
+                            textTransform: 'uppercase',
+                            color: '#94a3b8',
+                            background: 'rgba(255,255,255,0.06)',
+                            padding: '1px 5px',
+                            borderRadius: '3px'
+                          }}
+                        >
+                          {evt.type}
+                        </span>
+                      </div>
+                      <div style={{ color: '#fff', fontSize: '12px', fontWeight: '700' }}>
+                        {evt.title}
+                      </div>
+                      <div style={{ color: '#94a3b8', fontSize: '11px', lineHeight: 1.4 }}>
+                        {evt.description}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ======================================================== */}
+          {/* COLONNE CENTRALE : ESPACE DE DIFFUSION & HIGHLIGHTS      */}
+          {/* ======================================================== */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* Player Vidéo Principal (16:9) */}
             <div
               style={{
                 position: 'relative',
                 width: '100%',
-                paddingTop: '56.25%', // 16:9 ratio
+                paddingTop: '56.25%',
                 background: '#04060a',
                 borderRadius: '12px',
                 overflow: 'hidden',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                boxShadow: '0 10px 30px rgba(0,0,0,0.7)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                boxShadow: '0 15px 40px rgba(0,0,0,0.8), 0 0 25px rgba(230,0,0,0.2)',
               }}
             >
               {streamEmbed ? (
                 <iframe
                   src={streamEmbed}
-                  title="DWT Esports Live Stream"
+                  title="DWT Esports Broadcast"
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -448,7 +671,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                   allowFullScreen
                 ></iframe>
               ) : (
-                /* Fallback Cyber Esports Stream Simulator */
                 <div
                   style={{
                     position: 'absolute',
@@ -457,50 +679,41 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: 'radial-gradient(circle at center, #171d2d 0%, #04060a 80%)',
+                    background: 'radial-gradient(circle at center, #182236 0%, #04060a 80%)',
                     padding: '24px',
                     textAlign: 'center',
                   }}
                 >
-                  {/* Cyber Grid Lines */}
                   <div
                     style={{
-                      position: 'absolute',
-                      inset: 0,
-                      backgroundImage: 'linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)',
-                      backgroundSize: '40px 40px',
-                      pointerEvents: 'none',
-                    }}
-                  ></div>
-
-                  <div
-                    style={{
-                      width: '74px',
-                      height: '74px',
+                      width: '68px',
+                      height: '68px',
                       borderRadius: '50%',
-                      background: isLive ? 'rgba(230,0,0,0.18)' : 'rgba(255,255,255,0.05)',
-                      border: isLive ? '2px solid #e60000' : '1px solid rgba(255,255,255,0.2)',
+                      background: 'rgba(230,0,0,0.15)',
+                      border: '2px solid #e60000',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      marginBottom: '16px',
-                      boxShadow: isLive ? '0 0 35px rgba(230,0,0,0.4)' : 'none',
+                      marginBottom: '14px',
+                      boxShadow: '0 0 30px rgba(230,0,0,0.4)',
                     }}
                   >
-                    <Radio size={34} color={isLive ? '#ff4d4d' : '#94a3b8'} className={isLive ? 'animate-pulse' : ''} />
+                    <Radio size={30} color="#ff4d4d" className={isLive ? 'animate-pulse' : ''} />
                   </div>
 
-                  <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '20px', fontWeight: '800', color: '#fff', marginBottom: '8px' }}>
-                    {isLive ? 'DIFFUSION DWT ESPORTS EN COURS' : 'SALON DE DIFFUSION DU MATCH'}
+                  <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '18px', fontWeight: '800', color: '#fff', marginBottom: '6px' }}>
+                    {selectedHighlight ? selectedHighlight.title : (isLive ? 'FLUX OFFICIEL EN DIRECT' : 'SALON DE DIFFUSION DU MATCH')}
                   </div>
 
-                  <p style={{ color: '#94a3b8', fontSize: '13px', maxWidth: '480px', lineHeight: 1.6, marginBottom: '20px' }}>
-                    {isLive
-                      ? "L'administrateur a lancé la diffusion officielle du match. Connectez un lien Twitch, Kick ou YouTube dans le Dashboard pour l'incrustation directe du flux vidéo."
-                      : `Ce match est programmé pour le ${formattedDate}. Rejoignez le live dès le coup d'envoi pour encourager les loups !`}
+                  <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '440px', lineHeight: 1.5, marginBottom: '18px' }}>
+                    {selectedHighlight
+                      ? selectedHighlight.description
+                      : (isLive
+                        ? 'Diffusion en direct du match. Cliquez sur les boutons de highlights ci-dessous pour revoir les actions décisives.'
+                        : `Replay et analyses du match DWT vs ${oppName}.`)}
                   </p>
 
-                  {match.streamUrl && match.streamUrl !== 'https://twitch.tv' && (
+                  {match.streamUrl && (
                     <a
                       href={match.streamUrl}
                       target="_blank"
@@ -508,206 +721,525 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '8px',
-                        padding: '10px 22px',
+                        gap: '6px',
+                        padding: '9px 18px',
                         background: '#e60000',
                         color: '#fff',
                         borderRadius: '6px',
                         fontWeight: '700',
-                        fontSize: '13px',
+                        fontSize: '12px',
                         textDecoration: 'none',
-                        boxShadow: '0 0 20px rgba(230,0,0,0.5)',
+                        boxShadow: '0 0 16px rgba(230,0,0,0.4)',
                       }}
                     >
-                      <Play size={15} fill="#fff" />
-                      <span>Ouvrir le flux officiel sur la plateforme externe →</span>
+                      <Play size={14} fill="#fff" />
+                      <span>Ouvrir le flux officiel externe</span>
                     </a>
                   )}
                 </div>
               )}
 
-              {/* Floating Reactions overlay */}
-              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
-                {reactions.map((r) => (
-                  <div
-                    key={r.id}
-                    style={{
-                      position: 'absolute',
-                      bottom: '20px',
-                      left: `${r.left}%`,
-                      fontSize: '28px',
-                      animation: 'floatUp 2s forwards ease-out',
-                      filter: 'drop-shadow(0 0 8px rgba(255,255,255,0.4))',
-                    }}
-                  >
-                    {r.emoji}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Interactive Fan Cheer & Reactions Bar */}
-          <div
-            style={{
-              marginTop: '20px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '14px',
-              padding: '14px 18px',
-              background: '#0d121e',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '10px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: '700' }}>
-                ENCOURAGER LA MEUTE :
-              </span>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => triggerReaction('', 'AOUUUUH')}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                   AOUUUUH !
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerReaction('', 'LETS GO')}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                   LET'S GO
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerReaction('', 'CLUTCH')}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                   CLUTCH
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerReaction('', 'GG')}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                   GG
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              {twitchChatUrl && (
-                <button
-                  type="button"
-                  onClick={() => setShowChat(!showChat)}
-                  style={{
-                    background: showChat ? 'rgba(168, 85, 247, 0.25)' : 'rgba(255, 255, 255, 0.08)',
-                    border: showChat ? '1px solid #a855f7' : '1px solid rgba(255, 255, 255, 0.2)',
-                    color: showChat ? '#c084fc' : '#cbd5e1',
-                    borderRadius: '6px',
-                    padding: '7px 12px',
-                    fontSize: '12px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    transition: 'all 0.2s',
-                  }}
-                  title="Afficher ou masquer le chat Twitch en direct"
-                >
-                  <MessageSquare size={14} color={showChat ? '#c084fc' : '#94a3b8'} />
-                  <span>{showChat ? 'Plein Écran' : ' Chat Twitch'}</span>
-                </button>
-              )}
-              <div style={{ fontSize: '13px', color: '#22c55e', fontWeight: '800', fontFamily: '"Orbitron", monospace' }}>
-                {cheerCount.toLocaleString()} Cris de Loup 
-              </div>
-              <button
-                type="button"
-                onClick={handleShare}
+              {/* Tag Actif en surimpression */}
+              <div
                 style={{
-                  background: copied ? '#22c55e' : 'rgba(255, 255, 255, 0.08)',
-                  border: '1px solid rgba(255, 255, 255, 0.2)',
-                  color: '#fff',
+                  position: 'absolute',
+                  top: '12px',
+                  left: '12px',
+                  background: 'rgba(5, 8, 14, 0.85)',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(255,255,255,0.15)',
                   borderRadius: '6px',
-                  padding: '7px 14px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: 'pointer',
+                  padding: '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: '800',
+                  color: selectedHighlight ? '#ff4d4d' : '#22c55e',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
+                  pointerEvents: 'none'
                 }}
               >
-                <Share2 size={13} />
-                <span>{copied ? 'Lien copié !' : 'Partager le Match'}</span>
-              </button>
+                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: selectedHighlight ? '#ff4d4d' : '#22c55e' }}></span>
+                <span>{selectedHighlight ? `HIGHLIGHT : ${selectedHighlight.category.toUpperCase()}` : (isLive ? 'DIRECT STREAM' : 'VOD / REPLAY OFFICIEL')}</span>
+              </div>
+            </div>
+
+            {/* SÉLECTEUR DE FLUX & HIGHLIGHTS DU MATCH (2 à 3 Highlights Max) */}
+            <div
+              style={{
+                background: '#0b101c',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                padding: '14px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Film size={16} color="#e60000" />
+                  <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
+                    SÉLECTEUR DE MOMENTS & HIGHLIGHTS
+                  </span>
+                </div>
+                <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                  {highlightsList.length} highlights disponibles
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, highlightsList.length + 1)}, 1fr)`, gap: '10px' }}>
+                {/* Bouton Flux Complet */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedHighlight(null)}
+                  style={{
+                    background: selectedHighlight === null ? 'rgba(230, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.04)',
+                    border: selectedHighlight === null ? '1px solid #e60000' : '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: '8px',
+                    padding: '10px 8px',
+                    color: '#fff',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    transition: 'all 0.2s',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Radio size={12} color={selectedHighlight === null ? '#ff4d4d' : '#94a3b8'} />
+                    <span style={{ fontSize: '11px', fontWeight: '800' }}>Flux Replay</span>
+                  </div>
+                  <span style={{ fontSize: '10px', color: '#94a3b8' }}>Match intégral</span>
+                </button>
+
+                {/* Boutons des 2 ou 3 Highlights générés */}
+                {highlightsList.map((hl, index) => {
+                  const isHlActive = selectedHighlight?.highlightId === hl.highlightId;
+                  return (
+                    <button
+                      key={hl.highlightId || index}
+                      type="button"
+                      onClick={() => setSelectedHighlight(hl)}
+                      style={{
+                        background: isHlActive ? 'rgba(230, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.04)',
+                        border: isHlActive ? '1px solid #e60000' : '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: '8px',
+                        padding: '10px 8px',
+                        color: '#fff',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'all 0.2s',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                        position: 'relative'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          <Play size={11} fill={isHlActive ? '#ff4d4d' : '#fff'} color={isHlActive ? '#ff4d4d' : '#fff'} />
+                          <span style={{ fontSize: '11px', fontWeight: '800', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            Highlight #{index + 1}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: '9px', background: 'rgba(230,0,0,0.3)', color: '#ff4d4d', padding: '1px 5px', borderRadius: '4px', fontWeight: '800' }}>
+                          {hl.impactScore}/100
+                        </span>
+                      </div>
+                      <span style={{ fontSize: '10px', color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {hl.player} ({hl.duration})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Fiche descriptive du highlight actif */}
+              {selectedHighlight && (
+                <div
+                  style={{
+                    marginTop: '10px',
+                    padding: '10px 12px',
+                    background: 'rgba(230, 0, 0, 0.08)',
+                    border: '1px solid rgba(230, 0, 0, 0.2)',
+                    borderRadius: '8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ color: '#fff', fontSize: '12px', fontWeight: '800' }}>
+                      {selectedHighlight.title}
+                    </span>
+                    <span style={{ color: '#e60000', fontSize: '11px', fontWeight: '800', fontFamily: '"Orbitron", monospace' }}>
+                      {selectedHighlight.clipTimestamp}
+                    </span>
+                  </div>
+                  <p style={{ color: '#cbd5e1', fontSize: '11px', margin: 0, lineHeight: 1.4 }}>
+                    {selectedHighlight.description}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Barre d'Encouragement & Partage */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px',
+                padding: '12px 16px',
+                background: '#0b101c',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '10px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '800' }}>
+                  SOUTIEN MEUTE :
+                </span>
+                <button
+                  type="button"
+                  onClick={() => triggerReaction('AOUUUUH')}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.15)',
+                    borderRadius: '6px',
+                    padding: '5px 10px',
+                    color: '#fff',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <Flame size={12} color="#ff4d4d" />
+                  <span>AOUUUUH</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerReaction('LETS GO')}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.15)',
+                    borderRadius: '6px',
+                    padding: '5px 10px',
+                    color: '#fff',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <Zap size={12} color="#facc15" />
+                  <span>LET'S GO</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerReaction('CLUTCH')}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.15)',
+                    borderRadius: '6px',
+                    padding: '5px 10px',
+                    color: '#fff',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  <Award size={12} color="#38bdf8" />
+                  <span>CLUTCH</span>
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ fontSize: '12px', color: '#22c55e', fontWeight: '800', fontFamily: '"Orbitron", monospace' }}>
+                  {cheerCount.toLocaleString()} Cris
+                </span>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  style={{
+                    background: copied ? '#22c55e' : 'rgba(255, 255, 255, 0.08)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    color: '#fff',
+                    borderRadius: '6px',
+                    padding: '6px 12px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                  }}
+                >
+                  {copied ? <Check size={12} /> : <Share2 size={12} />}
+                  <span>{copied ? 'Lien copié' : 'Partager'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* ======================================================== */}
+          {/* COLONNE DROITE : STATISTIQUES COMPLÈTES DES JOUEURS     */}
+          {/* ======================================================== */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Carte MVP en Vedette */}
+            {mvpPlayer && (
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, rgba(230,0,0,0.2) 0%, #0c111e 100%)',
+                  border: '1px solid rgba(230, 0, 0, 0.4)',
+                  borderRadius: '12px',
+                  padding: '16px',
+                  boxShadow: '0 0 20px rgba(230,0,0,0.2)',
+                  position: 'relative',
+                  overflow: 'hidden'
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '-6px',
+                    right: '-6px',
+                    background: '#e60000',
+                    color: '#fff',
+                    fontSize: '9px',
+                    fontWeight: '900',
+                    letterSpacing: '0.08em',
+                    padding: '4px 14px',
+                    borderRadius: '0 0 0 10px',
+                    textTransform: 'uppercase',
+                    fontFamily: '"Orbitron", sans-serif'
+                  }}
+                >
+                  MVP DU MATCH
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                  <div
+                    style={{
+                      width: '46px',
+                      height: '46px',
+                      borderRadius: '50%',
+                      background: 'linear-gradient(135deg, #e60000, #990000)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#fff',
+                      fontWeight: '900',
+                      fontSize: '16px',
+                      border: '2px solid rgba(255,255,255,0.4)',
+                      boxShadow: '0 0 15px rgba(230,0,0,0.5)'
+                    }}
+                  >
+                    <Trophy size={20} color="#fff" />
+                  </div>
+                  <div>
+                    <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '15px', fontWeight: '900', color: '#fff' }}>
+                      {mvpPlayer.gamertag}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
+                      {mvpPlayer.agentOrChampion || 'Roster DWT'} • Rating {mvpPlayer.rating}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Grille stats MVP */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', textAlign: 'center' }}>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>K / D / A</div>
+                    <div style={{ fontSize: '12px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
+                      {mvpPlayer.kills}/{mvpPlayer.deaths}/{mvpPlayer.assists}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>RATIO K/D</div>
+                    <div style={{ fontSize: '12px', fontWeight: '900', color: '#22c55e', fontFamily: '"Orbitron", monospace' }}>
+                      {(mvpPlayer.kills / Math.max(mvpPlayer.deaths, 1)).toFixed(2)}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>ACS</div>
+                    <div style={{ fontSize: '12px', fontWeight: '900', color: '#facc15', fontFamily: '"Orbitron", monospace' }}>
+                      {mvpPlayer.acs || 285}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>HS %</div>
+                    <div style={{ fontSize: '12px', fontWeight: '900', color: '#38bdf8', fontFamily: '"Orbitron", monospace' }}>
+                      {mvpPlayer.headshotPct || 32}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tableau complet des Joueurs */}
+            <div
+              style={{
+                background: '#0b101c',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                padding: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <TrendingUp size={16} color="#e60000" />
+                  <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
+                    STATISTIQUES JOUEURS
+                  </span>
+                </div>
+
+                {/* Filtre DWT vs Adversaire */}
+                <div style={{ display: 'flex', background: 'rgba(0,0,0,0.4)', borderRadius: '6px', padding: '2px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setStatsFilter('ALL')}
+                    style={{
+                      background: statsFilter === 'ALL' ? '#e60000' : 'transparent',
+                      border: 'none',
+                      color: '#fff',
+                      fontSize: '10px',
+                      fontWeight: '800',
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Tous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatsFilter('DWT')}
+                    style={{
+                      background: statsFilter === 'DWT' ? '#e60000' : 'transparent',
+                      border: 'none',
+                      color: '#fff',
+                      fontSize: '10px',
+                      fontWeight: '800',
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    DWT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatsFilter('OPP')}
+                    style={{
+                      background: statsFilter === 'OPP' ? '#e60000' : 'transparent',
+                      border: 'none',
+                      color: '#fff',
+                      fontSize: '10px',
+                      fontWeight: '800',
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {oppCode}
+                  </button>
+                </div>
+              </div>
+
+              {/* Liste détaillée des Joueurs */}
+              {loadingAnalysis ? (
+                <div style={{ textAlign: 'center', padding: '24px 0', color: '#94a3b8', fontSize: '12px' }}>
+                  Calcul des statistiques in-game en cours...
+                </div>
+              ) : playerStatsList.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '20px 0', color: '#64748b', fontSize: '12px' }}>
+                  Statistiques des joueurs non encore enregistrées
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {playerStatsList.map((player, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: '10px',
+                        background: player.team === 'DWT' ? 'rgba(230, 0, 0, 0.05)' : 'rgba(255, 255, 255, 0.02)',
+                        border: player.mvpBadge ? '1px solid rgba(230, 0, 0, 0.4)' : '1px solid rgba(255, 255, 255, 0.05)',
+                        borderRadius: '8px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span
+                            style={{
+                              width: '6px',
+                              height: '6px',
+                              borderRadius: '50%',
+                              background: player.team === 'DWT' ? '#e60000' : '#64748b'
+                            }}
+                          ></span>
+                          <span style={{ fontSize: '12px', fontWeight: '800', color: '#fff' }}>
+                            {player.gamertag}
+                          </span>
+                          {player.mvpBadge && (
+                            <span style={{ fontSize: '9px', background: '#e60000', color: '#fff', padding: '1px 5px', borderRadius: '3px', fontWeight: '900' }}>
+                              MVP
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '700' }}>
+                          {player.agentOrChampion}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', textAlign: 'center', fontSize: '10px' }}>
+                        <div>
+                          <div style={{ color: '#64748b' }}>K/D/A</div>
+                          <div style={{ color: '#fff', fontWeight: '700' }}>{player.kills}/{player.deaths}/{player.assists}</div>
+                        </div>
+                        <div>
+                          <div style={{ color: '#64748b' }}>Ratio</div>
+                          <div style={{ color: player.kills >= player.deaths ? '#22c55e' : '#f87171', fontWeight: '700' }}>
+                            {(player.kills / Math.max(player.deaths, 1)).toFixed(2)}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ color: '#64748b' }}>ACS</div>
+                          <div style={{ color: '#facc15', fontWeight: '700' }}>{player.acs}</div>
+                        </div>
+                        <div>
+                          <div style={{ color: '#64748b' }}>ADR</div>
+                          <div style={{ color: '#cbd5e1', fontWeight: '700' }}>{player.adr}</div>
+                        </div>
+                        <div>
+                          <div style={{ color: '#64748b' }}>HS%</div>
+                          <div style={{ color: '#38bdf8', fontWeight: '700' }}>{player.headshotPct}%</div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
 
       <style>{`
-        @keyframes floatUp {
-          0% {
-            opacity: 1;
-            transform: translateY(0) scale(0.8);
-          }
-          100% {
-            opacity: 0;
-            transform: translateY(-160px) scale(1.4);
+        @media (max-width: 1100px) {
+          .broadcast-theater-grid {
+            grid-template-columns: 1fr !important;
           }
         }
       `}</style>

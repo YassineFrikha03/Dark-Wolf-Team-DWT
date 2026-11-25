@@ -260,7 +260,11 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
                   </div>
                   <div className="mtime" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     {isLive ? (
-                      <span className="mlive">● REGARDER EN DIRECT </span>
+                      <span className="mlive">● REGARDER EN DIRECT</span>
+                    ) : m.status === 'finished' ? (
+                      <span style={{ color: '#22c55e', fontWeight: '800', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        ● REPLAY & HIGHLIGHTS
+                      </span>
                     ) : (
                       <span>{dateText}</span>
                     )}
@@ -292,7 +296,7 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
                         }}
                         title="Pronostiquer ce match pour gagner jusqu'à 130 pts"
                       >
-                         Prono (+130 pts)
+                        Prono (+130 pts)
                       </button>
                     )}
                   </div>

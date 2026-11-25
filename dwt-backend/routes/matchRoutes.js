@@ -6,15 +6,23 @@ const {
   createMatch,
   updateMatch,
   deleteMatch,
-  rsvpMatch
+  rsvpMatch,
+  generateMatchAnalysis,
+  getMatchAnalysis,
+  publishHighlight
 } = require('../controllers/matchController');
 const { protect, authorize } = require('../middlewares/auth');
 
 router.get('/', getMatches);
 router.get('/:id', getMatchById);
+router.get('/:id/analysis', getMatchAnalysis);
 
 // RSVP pour les joueurs
 router.post('/:id/rsvp', protect, rsvpMatch);
+
+// Analyse de match et publication des highlights
+router.post('/:id/analyze', protect, authorize('admin', 'moderator'), generateMatchAnalysis);
+router.post('/:id/highlights/:highlightId/publish', protect, authorize('admin', 'moderator'), publishHighlight);
 
 // Gestion des matchs par les admins / staff
 router.post('/', protect, authorize('admin', 'moderator'), createMatch);

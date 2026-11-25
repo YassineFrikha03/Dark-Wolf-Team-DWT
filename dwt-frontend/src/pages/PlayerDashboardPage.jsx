@@ -48,6 +48,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberToast } from '../components/CyberToast';
+import LiveMatchModal from '../components/LiveMatchModal';
 import API from '../services/api';
 import '../styles/wolfpack.css';
 
@@ -56,6 +57,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const [activeNav, setActiveNav] = useState(initialTab || 'Mon Profil');
   const [loading, setLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState(null);
+  const [selectedLiveMatch, setSelectedLiveMatch] = useState(null);
 
   // Données réelles
   const [myOrders, setMyOrders] = useState([]);
@@ -562,11 +564,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   };
 
   const handleJoinMatch = (match) => {
-    if (match.streamUrl && match.streamUrl !== 'https://twitch.tv') {
-      window.open(match.streamUrl, '_blank');
-    } else {
-      window.open('https://www.twitch.tv/darkw0lfteam', '_blank');
-    }
+    setSelectedLiveMatch(match);
   };
 
   const handleUpdateProfile = async (e) => {
@@ -1868,7 +1866,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               style={{ padding: '6px 14px', fontSize: '12px' }}
                               onClick={() => handleJoinMatch(m)}
                             >
-                              {isLive ? 'Regarder LIVE' : 'Détails Match'}
+                              {isLive ? 'Regarder LIVE' : m.status === 'finished' ? 'Visionner Replay & Stats' : 'Détails Match'}
                             </button>
 
                             {m.status === 'upcoming' && (
@@ -2822,6 +2820,15 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
             </form>
           </div>
         </div>
+      )}
+
+      {/* Visionnage du Match et Analyse 3 Colonnes */}
+      {selectedLiveMatch && (
+        <LiveMatchModal
+          match={selectedLiveMatch}
+          isOpen={Boolean(selectedLiveMatch)}
+          onClose={() => setSelectedLiveMatch(null)}
+        />
       )}
     </div>
   );
