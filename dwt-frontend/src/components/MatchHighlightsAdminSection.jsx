@@ -74,21 +74,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
   const [uploadingClip, setUploadingClip] = useState(false);
   const clipFileInputRef = useRef(null);
 
-  // Synchronisation des matches locaux lorsque les props changent
-  useEffect(() => {
-    setLocalMatches(matches);
-    if (!selectedMatchId && matches.length > 0) {
-      setSelectedMatchId(matches[0]._id);
-    }
-  }, [matches]);
-
-  // Génération automatique immédiate des highlights si le match sélectionné n'en a pas encore
-  useEffect(() => {
-    if (currentMatch && (!currentMatch.analysis?.highlights || currentMatch.analysis.highlights.length === 0) && !analyzingMatchId) {
-      handleRunAnalysis(currentMatch._id);
-    }
-  }, [selectedMatchId, currentMatch?._id]);
-
   // Jeux uniques
   const uniqueGames = Array.from(new Set(localMatches.map((m) => m.game).filter(Boolean)));
 
@@ -107,10 +92,14 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
   });
 
   // Match sélectionné
-  const currentMatch = localMatches.find((m) => m._id === selectedMatchId) || filteredMatches[0] || localMatches[0];
+  const currentMatch = localMatches.find((m) => m._id === selectedMatchId) || filteredMatches[0] || localMatches[0] || null;
+
+  // Référence pour éviter les boucles d'analyse automatique
+  const autoAnalyzedRef = useRef({});
 
   // Déclencher l'analyse complète et automatique du match (2 à 3 highlights)
   const handleRunAnalysis = async (matchId) => {
+    if (!matchId) return;
     try {
       setAnalyzingMatchId(matchId);
       const res = await API.post(`/matches/${matchId}/analyze`);
@@ -118,25 +107,44 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         setLocalMatches((prev) =>
           prev.map((m) => (m._id === matchId ? res.data.match : m))
         );
-        showToast('Analyse complète et 2 à 3 highlights générés avec succès', 'success');
-        if (onRefreshMatches) {
-          await onRefreshMatches();
-        }
+        showToast?.('Analyse complète et 2 à 3 highlights générés avec succès', 'success');
       }
     } catch (err) {
       console.error('Erreur analyse match :', err);
-      showToast(err.response?.data?.message || 'Erreur lors de la génération de l\'analyse', 'error');
+      showToast?.(err.response?.data?.message || 'Erreur lors de la génération de l\'analyse', 'error');
     } finally {
       setAnalyzingMatchId(null);
     }
   };
+
+  // Synchronisation des matches locaux lorsque les props changent
+  useEffect(() => {
+    if (Array.isArray(matches) && matches.length > 0) {
+      setLocalMatches(matches);
+      if (!selectedMatchId) {
+        setSelectedMatchId(matches[0]._id);
+      }
+    }
+  }, [matches]);
+
+  // Génération automatique des highlights si le match sélectionné n'en a pas encore (exécuté 1 seule fois par match)
+  useEffect(() => {
+    if (!currentMatch?._id) return;
+    const matchId = currentMatch._id;
+    const hasHighlights = currentMatch.analysis?.highlights && currentMatch.analysis.highlights.length > 0;
+
+    if (!hasHighlights && !analyzingMatchId && !autoAnalyzedRef.current[matchId]) {
+      autoAnalyzedRef.current[matchId] = true;
+      handleRunAnalysis(matchId);
+    }
+  }, [selectedMatchId, currentMatch?._id, currentMatch?.analysis?.highlights?.length]);
 
   // Ouvrir le formulaire de création manuelle d'un highlight
   const handleOpenCreateHighlight = () => {
     if (!currentMatch) return;
     const currentCount = currentMatch?.analysis?.highlights?.length || 0;
     if (currentCount >= 3) {
-      showToast('Ce match possède déjà le maximum de 3 highlights. Supprimez-en un pour en ajouter un autre.', 'error');
+      showToast?.('Ce match possède déjà le maximum de 3 highlights. Supprimez-en un pour en ajouter un autre.', 'error');
       return;
     }
 
@@ -180,7 +188,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     if (!currentMatch) return;
 
     if (!highlightModal.title || !highlightModal.title.trim()) {
-      showToast('Le titre du highlight est obligatoire', 'error');
+      showToast?.('Le titre du highlight est obligatoire', 'error');
       return;
     }
 
@@ -191,8 +199,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         player: highlightModal.player.trim(),
         duration: highlightModal.duration,
         clipTimestamp: highlightModal.clipTimestamp,
-        videoUrl: highlightModal.videoUrl || currentMatch.vodUrl || currentMatch.streamUrl || '',
-        thumbnailUrl: highlightModal.thumbnailUrl || currentMatch.opponentLogo || '/backgrounds/bg-red-moon-pack.png',
+        videoUrl: highlightModal.videoUrl || currentMatch?.vodUrl || currentMatch?.streamUrl || '',
+        thumbnailUrl: highlightModal.thumbnailUrl || currentMatch?.opponentLogo || '/backgrounds/bg-red-moon-pack.png',
         impactScore: Number(highlightModal.impactScore) || 90,
         category: highlightModal.category
       };
@@ -208,7 +216,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         setLocalMatches((prev) =>
           prev.map((m) => (m._id === currentMatch._id ? res.data.match : m))
         );
-        showToast(highlightModal.isEditing ? 'Highlight modifié avec succès' : 'Nouveau highlight créé avec succès', 'success');
+        showToast?.(highlightModal.isEditing ? 'Highlight modifié avec succès' : 'Nouveau highlight créé avec succès', 'success');
         setHighlightModal((prev) => ({ ...prev, isOpen: false }));
         if (onRefreshMatches) {
           await onRefreshMatches();
@@ -216,7 +224,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
       }
     } catch (err) {
       console.error('Erreur sauvegarde highlight :', err);
-      showToast(err.response?.data?.message || 'Erreur lors de l\'enregistrement du highlight', 'error');
+      showToast?.(err.response?.data?.message || 'Erreur lors de l\'enregistrement du highlight', 'error');
     }
   };
 
@@ -231,14 +239,14 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           setLocalMatches((prev) =>
             prev.map((m) => (m._id === currentMatch._id ? res.data.match : m))
           );
-          showToast('Highlight supprimé avec succès', 'success');
+          showToast?.('Highlight supprimé avec succès', 'success');
           if (onRefreshMatches) {
             await onRefreshMatches();
           }
         }
       } catch (err) {
         console.error('Erreur suppression highlight :', err);
-        showToast(err.response?.data?.message || 'Erreur lors de la suppression', 'error');
+        showToast?.(err.response?.data?.message || 'Erreur lors de la suppression', 'error');
       }
     };
 
@@ -270,10 +278,10 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
       });
       const url = res.data?.path || res.data?.url;
       setHighlightModal((prev) => ({ ...prev, videoUrl: url }));
-      showToast('Extrait vidéo téléversé avec succès !', 'success');
+      showToast?.('Extrait vidéo téléversé avec succès !', 'success');
     } catch (err) {
       console.error('Erreur upload clip highlight :', err);
-      showToast('Erreur lors du téléversement du clip vidéo', 'error');
+      showToast?.('Erreur lors du téléversement du clip vidéo', 'error');
     } finally {
       setUploadingClip(false);
     }
@@ -309,7 +317,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           msg = 'Highlight synchronisé avec la chaîne YouTube officielle';
         }
 
-        showToast(msg, 'success');
+        showToast?.(msg, 'success');
 
         // Notifier les autres composants
         window.dispatchEvent(new Event('dwt_videos_updated'));
@@ -321,7 +329,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
       }
     } catch (err) {
       console.error('Erreur publication highlight :', err);
-      showToast(err.response?.data?.message || 'Erreur lors de la publication du highlight', 'error');
+      showToast?.(err.response?.data?.message || 'Erreur lors de la publication du highlight', 'error');
     } finally {
       setPublishingHighlightId(null);
     }
