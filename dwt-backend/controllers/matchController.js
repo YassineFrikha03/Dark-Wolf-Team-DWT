@@ -648,6 +648,173 @@ Retrouvez le replay intégral et les analyses de chaque carte dans l'espace de d
   }
 };
 
+// @desc    Créer / Ajouter un highlight personnalisé pour un match (maximum 3)
+// @route   POST /api/matches/:id/highlights
+// @access  Privé (Admin / Modérateur)
+const createHighlight = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const {
+      title,
+      description,
+      player,
+      duration,
+      clipTimestamp,
+      videoUrl,
+      thumbnailUrl,
+      impactScore,
+      category
+    } = req.body;
+
+    if (!title || !title.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Le titre du highlight est obligatoire'
+      });
+    }
+
+    const match = await Match.findById(id);
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match introuvable'
+      });
+    }
+
+    if (!match.analysis) {
+      match.analysis = {
+        analyzedAt: new Date(),
+        summary: `Match ${match.game} DWT vs ${match.opponent}`,
+        playerStats: [],
+        roundsOrMaps: [],
+        keyEvents: [],
+        highlights: []
+      };
+    }
+
+    if (!match.analysis.highlights) {
+      match.analysis.highlights = [];
+    }
+
+    if (match.analysis.highlights.length >= 3) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ce match possède déjà le maximum autorisé de 3 highlights. Supprimez-en un pour pouvoir en ajouter un nouveau.'
+      });
+    }
+
+    const newHighlight = {
+      highlightId: `hl_${match._id}_${Date.now()}`,
+      title: title.trim(),
+      description: (description || '').trim(),
+      player: (player || match.mvp || 'Joueur DWT').trim(),
+      duration: duration || '00:45',
+      clipTimestamp: clipTimestamp || 'Action Clé',
+      videoUrl: videoUrl || match.vodUrl || match.streamUrl || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      thumbnailUrl: thumbnailUrl || match.opponentLogo || '/backgrounds/bg-red-moon-pack.png',
+      impactScore: Number(impactScore) || 92,
+      category: category || 'Clutch',
+      isPublishedToVideos: false,
+      isPublishedToNews: false,
+      isPublishedToYoutube: false,
+      youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+    };
+
+    match.analysis.highlights.push(newHighlight);
+    await match.save();
+
+    res.status(201).json({
+      success: true,
+      message: 'Highlight créé avec succès',
+      highlight: newHighlight,
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Mettre à jour un highlight existant
+// @route   PUT /api/matches/:id/highlights/:highlightId
+// @access  Privé (Admin / Modérateur)
+const updateHighlight = async (req, res, next) => {
+  try {
+    const { id, highlightId } = req.params;
+    const match = await Match.findById(id);
+    if (!match || !match.analysis?.highlights) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match ou highlights introuvables'
+      });
+    }
+
+    const highlight = match.analysis.highlights.find((h) => h.highlightId === highlightId);
+    if (!highlight) {
+      return res.status(404).json({
+        success: false,
+        message: 'Highlight introuvable'
+      });
+    }
+
+    const fields = [
+      'title',
+      'description',
+      'player',
+      'duration',
+      'clipTimestamp',
+      'videoUrl',
+      'thumbnailUrl',
+      'impactScore',
+      'category',
+      'youtubeUrl'
+    ];
+
+    fields.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        highlight[field] = req.body[field];
+      }
+    });
+
+    await match.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Highlight mis à jour avec succès',
+      highlight,
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Supprimer un highlight
+// @route   DELETE /api/matches/:id/highlights/:highlightId
+// @access  Privé (Admin)
+const deleteHighlight = async (req, res, next) => {
+  try {
+    const { id, highlightId } = req.params;
+    const match = await Match.findById(id);
+    if (!match || !match.analysis?.highlights) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match ou highlights introuvables'
+      });
+    }
+
+    match.analysis.highlights = match.analysis.highlights.filter((h) => h.highlightId !== highlightId);
+    await match.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Highlight supprimé avec succès',
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getMatches,
   getMatchById,
@@ -657,5 +824,8 @@ module.exports = {
   rsvpMatch,
   generateMatchAnalysis,
   getMatchAnalysis,
-  publishHighlight
+  publishHighlight,
+  createHighlight,
+  updateHighlight,
+  deleteHighlight
 };
