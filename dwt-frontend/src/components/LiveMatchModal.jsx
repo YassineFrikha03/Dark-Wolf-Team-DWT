@@ -181,9 +181,21 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     return null;
   };
 
+  const isNativeVideoUrl = (url) => {
+    if (!url) return false;
+    const clean = url.trim().toLowerCase();
+    return (
+      clean.startsWith('blob:') ||
+      clean.startsWith('data:video') ||
+      clean.includes('/uploads/') ||
+      /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(clean)
+    );
+  };
+
   // Déterminer la source vidéo active (Highlight sélectionné ou Flux Principal)
   const currentVideoSource = selectedHighlight ? selectedHighlight.videoUrl : (match.vodUrl || match.streamUrl);
-  const streamEmbed = getEmbedStreamUrl(currentVideoSource, match.game, isLive);
+  const isNativeVideo = isNativeVideoUrl(currentVideoSource);
+  const streamEmbed = !isNativeVideo ? getEmbedStreamUrl(currentVideoSource, match.game, isLive) : null;
 
   const formattedDate = match.matchDate
     ? new Date(match.matchDate).toLocaleDateString('fr-FR', {
@@ -655,7 +667,45 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                 boxShadow: '0 15px 40px rgba(0,0,0,0.8), 0 0 25px rgba(230,0,0,0.2)',
               }}
             >
-              {streamEmbed ? (
+              {isNativeVideo ? (
+                <div style={{ position: 'absolute', inset: 0, background: '#000' }}>
+                  <video
+                    key={currentVideoSource}
+                    src={getImageUrl(currentVideoSource)}
+                    controls
+                    autoPlay
+                    playsInline
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      background: '#04060a'
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: 'rgba(5, 8, 14, 0.85)',
+                      backdropFilter: 'blur(8px)',
+                      border: '1px solid #e60000',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '10px',
+                      fontWeight: '900',
+                      color: '#ff4d4d',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <Radio size={12} color="#ff4d4d" className={isLive ? 'animate-pulse' : ''} />
+                    <span>{isLive ? 'DIRECT SERVEUR NATIF DWT' : 'REPLAY VIDÉO NATIF DWT'}</span>
+                  </div>
+                </div>
+              ) : streamEmbed ? (
                 <iframe
                   src={streamEmbed}
                   title="DWT Esports Broadcast"

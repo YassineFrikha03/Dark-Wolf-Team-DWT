@@ -26,6 +26,7 @@ import {
 import API from '../services/api';
 import { SOCIAL_LINKS } from '../config/socialLinks';
 import LiveMatchModal from './LiveMatchModal';
+import NativeBroadcasterModal from './NativeBroadcasterModal';
 
 const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast, openConfirm }) => {
   const [selectedMatchId, setSelectedMatchId] = useState(matches[0]?._id || '');
@@ -37,6 +38,9 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
   // Modale de prévisualisation du visionnage public
   const [previewMatch, setPreviewMatch] = useState(null);
+
+  // Modale de Studio de Diffusion Natif (sans app externe)
+  const [showBroadcasterModal, setShowBroadcasterModal] = useState(false);
 
   // Modale de synchronisation YouTube
   const [youtubeModal, setYoutubeModal] = useState({
@@ -140,6 +144,17 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           match={previewMatch}
           isOpen={Boolean(previewMatch)}
           onClose={() => setPreviewMatch(null)}
+        />
+      )}
+
+      {/* Modale de Studio de Diffusion Natif */}
+      {showBroadcasterModal && currentMatch && (
+        <NativeBroadcasterModal
+          match={currentMatch}
+          isOpen={showBroadcasterModal}
+          onClose={() => setShowBroadcasterModal(false)}
+          onMatchUpdated={onRefreshMatches}
+          showToast={showToast}
         />
       )}
 
@@ -292,15 +307,35 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             {currentMatch && (
-              <button
-                type="button"
-                className="btn-secondaire"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', cursor: 'pointer' }}
-                onClick={() => setPreviewMatch(currentMatch)}
-              >
-                <Eye size={15} color="#38bdf8" />
-                <span>Tester le Visionnage Public (3 Colonnes)</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn-secondaire"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 16px',
+                    cursor: 'pointer',
+                    background: 'rgba(230,0,0,0.12)',
+                    borderColor: '#e60000'
+                  }}
+                  onClick={() => setShowBroadcasterModal(true)}
+                >
+                  <Radio size={15} color="#ff4d4d" className={currentMatch.status === 'live' ? 'animate-pulse' : ''} />
+                  <span>Studio Diffusion Directe (Sans App)</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-secondaire"
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', cursor: 'pointer' }}
+                  onClick={() => setPreviewMatch(currentMatch)}
+                >
+                  <Eye size={15} color="#38bdf8" />
+                  <span>Visionnage Public (3 Colonnes)</span>
+                </button>
+              </>
             )}
 
             <button
@@ -499,7 +534,26 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-secondaire"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 16px',
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                  background: 'rgba(230,0,0,0.12)',
+                  borderColor: '#e60000'
+                }}
+                onClick={() => setShowBroadcasterModal(true)}
+              >
+                <Radio size={14} color="#ff4d4d" className={currentMatch.status === 'live' ? 'animate-pulse' : ''} />
+                <span>Diffuser en Direct (Capture Écran / VOD)</span>
+              </button>
+
               <button
                 type="button"
                 className="btn-secondaire"

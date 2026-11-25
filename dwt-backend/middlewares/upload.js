@@ -43,7 +43,7 @@ const fileFilter = (req, file, cb) => {
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 250 * 1024 * 1024 }, // 250MB max pour les vidéos et images HD
+  limits: { fileSize: 500 * 1024 * 1024 }, // 500MB max pour les vidéos de matchs HD et replays complets
   fileFilter: fileFilter
 });
 
