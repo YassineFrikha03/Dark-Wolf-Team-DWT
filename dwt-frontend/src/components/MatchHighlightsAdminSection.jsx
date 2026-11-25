@@ -82,6 +82,13 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   }, [matches]);
 
+  // Génération automatique immédiate des highlights si le match sélectionné n'en a pas encore
+  useEffect(() => {
+    if (currentMatch && (!currentMatch.analysis?.highlights || currentMatch.analysis.highlights.length === 0) && !analyzingMatchId) {
+      handleRunAnalysis(currentMatch._id);
+    }
+  }, [selectedMatchId, currentMatch?._id]);
+
   // Jeux uniques
   const uniqueGames = Array.from(new Set(localMatches.map((m) => m.game).filter(Boolean)));
 

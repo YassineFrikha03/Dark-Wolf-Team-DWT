@@ -13,8 +13,8 @@ const sendMessage = async (req, res, next) => {
     const senderId = req.user._id;
     let { receiverId, content, mediaUrl, mediaType, mediaDuration } = req.body;
 
-    const hasContent = content && content.trim();
-    const hasMedia = !!mediaUrl;
+    const hasContent = Boolean(content && content.toString().trim().length > 0);
+    const hasMedia = Boolean(mediaUrl && mediaUrl.toString().trim().length > 0);
 
     if (!hasContent && !hasMedia) {
       return res.status(400).json({
@@ -23,16 +23,23 @@ const sendMessage = async (req, res, next) => {
       });
     }
 
-    // Déduire mediaType si absent
-    if (!mediaType) {
-      if (hasMedia) {
-        if (/\.(webm|ogg|wav|mp3|m4a|aac|opus|flac)$/i.test(mediaUrl)) mediaType = 'audio';
-        else if (/\.(mp4|mov|mkv|avi|m4v|webm)$/i.test(mediaUrl)) mediaType = 'video';
-        else if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(mediaUrl)) mediaType = 'image';
-        else mediaType = 'file';
-      } else {
-        mediaType = 'text';
-      }
+    // Normaliser mediaType de manière stricte et sécurisée
+    let cleanMediaType = (mediaType || '').toString().toLowerCase().trim();
+    if (cleanMediaType.startsWith('audio') || ['vocal', 'voice', 'sound', 'record'].includes(cleanMediaType)) {
+      cleanMediaType = 'audio';
+    } else if (cleanMediaType.startsWith('video') || ['vid', 'clip'].includes(cleanMediaType)) {
+      cleanMediaType = 'video';
+    } else if (cleanMediaType.startsWith('image') || ['photo', 'picture', 'pic', 'img'].includes(cleanMediaType)) {
+      cleanMediaType = 'image';
+    } else if (cleanMediaType === 'file') {
+      cleanMediaType = 'file';
+    } else if (hasMedia) {
+      if (/\.(webm|ogg|wav|mp3|m4a|aac|opus|flac)$/i.test(mediaUrl)) cleanMediaType = 'audio';
+      else if (/\.(mp4|mov|mkv|avi|m4v|webm)$/i.test(mediaUrl)) cleanMediaType = 'video';
+      else if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(mediaUrl)) cleanMediaType = 'image';
+      else cleanMediaType = 'file';
+    } else {
+      cleanMediaType = 'text';
     }
 
     // Si le joueur n'a pas spécifié de destinataire, cibler automatiquement un admin
@@ -47,16 +54,33 @@ const sendMessage = async (req, res, next) => {
       receiverId = admin._id;
     }
 
-    let receiver = await User.findById(receiverId);
-    if (!receiver) {
+    let receiver = null;
+    const mongoose = require('mongoose');
+    if (mongoose.Types.ObjectId.isValid(receiverId)) {
+      receiver = await User.findById(receiverId);
+    } else {
+      receiver = await User.findOne({
+        $or: [
+          { gamertag: receiverId },
+          { email: String(receiverId).toLowerCase() }
+        ]
+      });
+    }
+
+    if (!receiver && mongoose.Types.ObjectId.isValid(receiverId)) {
       // Vérifier si le receiverId correspond à une Candidature
       const app = await Application.findById(receiverId);
-      if (app) {
+      if (app && app.email) {
         receiver = await User.findOne({ email: app.email.toLowerCase() });
         if (!receiver) {
           const tempPassword = 'DWT-' + Math.random().toString(36).substring(2, 8).toUpperCase() + '!';
+          let safeGamertag = app.gamertag || 'Recrue DWT';
+          const tagExists = await User.findOne({ gamertag: safeGamertag });
+          if (tagExists) {
+            safeGamertag = `${safeGamertag}_${Math.floor(100 + Math.random() * 900)}`;
+          }
           receiver = await User.create({
-            gamertag: app.gamertag,
+            gamertag: safeGamertag,
             email: app.email.toLowerCase(),
             password: tempPassword,
             role: 'user',
@@ -76,11 +100,11 @@ const sendMessage = async (req, res, next) => {
 
     const message = await Message.create({
       sender: senderId,
-      receiver: receiverId,
-      content: (content || '').trim(),
-      mediaUrl: mediaUrl || '',
-      mediaType: mediaType || 'text',
-      mediaDuration: Number(mediaDuration) || 0
+      receiver: receiver._id,
+      content: (content || '').toString().trim(),
+      mediaUrl: (mediaUrl || '').toString().trim(),
+      mediaType: cleanMediaType,
+      mediaDuration: Math.max(0, Number(mediaDuration) || 0)
     });
 
     const populatedMessage = await Message.findById(message._id)
@@ -88,14 +112,14 @@ const sendMessage = async (req, res, next) => {
       .populate('receiver', 'gamertag role avatar favoriteGame');
 
     // Aperçu pour la notification
-    let previewText = (content || '').trim();
+    let previewText = (content || '').toString().trim();
     if (!previewText) {
-      if (mediaType === 'audio') {
-        const dur = Number(mediaDuration);
-        previewText = `Message vocal${dur ? ' (' + Math.round(dur) + 's)' : ''}`;
-      } else if (mediaType === 'image') {
+      if (cleanMediaType === 'audio') {
+        const dur = Math.round(Number(mediaDuration) || 0);
+        previewText = `Message vocal${dur ? ' (' + dur + 's)' : ''}`;
+      } else if (cleanMediaType === 'image') {
         previewText = 'Photo partagée';
-      } else if (mediaType === 'video') {
+      } else if (cleanMediaType === 'video') {
         previewText = 'Vidéo partagée';
       } else {
         previewText = 'Pièce jointe reçue';
@@ -105,7 +129,7 @@ const sendMessage = async (req, res, next) => {
     // Créer une notification pour le destinataire
     const isSenderAdmin = req.user.role === 'admin' || req.user.role === 'moderator';
     await Notification.create({
-      recipient: receiverId,
+      recipient: receiver._id,
       recipientRole: isSenderAdmin ? 'user' : 'admin',
       type: 'message',
       title: `Message de ${req.user.gamertag || 'Joueur DWT'}`,
@@ -136,10 +160,14 @@ const sendMessage = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: populatedMessage
+      message: populatedMessage || message
     });
   } catch (error) {
-    next(error);
+    console.error('Erreur dans sendMessage :', error);
+    res.status(400).json({
+      success: false,
+      message: error.message || 'Impossible d\'envoyer le message'
+    });
   }
 };
 

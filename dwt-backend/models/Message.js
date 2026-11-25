@@ -15,13 +15,7 @@ const messageSchema = new mongoose.Schema(
     content: {
       type: String,
       trim: true,
-      default: '',
-      validate: {
-        validator: function (v) {
-          return (v && v.trim().length > 0) || (this.mediaUrl && this.mediaUrl.trim().length > 0);
-        },
-        message: 'Le message doit contenir du texte ou un média'
-      }
+      default: ''
     },
     mediaUrl: {
       type: String,

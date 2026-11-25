@@ -93,8 +93,7 @@ const matchSchema = new mongoose.Schema(
           description: { type: String, default: '' },
           type: {
             type: String,
-            enum: ['clutch', 'ace', 'defuse', 'first_blood', 'eco_win', 'tactical_pause'],
-            default: 'clutch'
+            default: 'play_of_match'
           }
         }
       ],
