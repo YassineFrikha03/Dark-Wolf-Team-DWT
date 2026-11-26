@@ -40,6 +40,16 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [selectedHighlight, setSelectedHighlight] = useState(null);
   const [statsFilter, setStatsFilter] = useState('ALL'); // 'ALL', 'DWT', 'OPP'
+  const [mvpVotingData, setMvpVotingData] = useState(match?.mvpVoting || { status: 'open', votes: [] });
+  const [finalMvpName, setFinalMvpName] = useState(match?.mvp || '');
+  const [votingMvp, setVotingMvp] = useState(false);
+  const [votedCandidate, setVotedCandidate] = useState('');
+  const [voteFeedback, setVoteFeedback] = useState('');
+
+  useEffect(() => {
+    setMvpVotingData(match?.mvpVoting || { status: 'open', votes: [] });
+    setFinalMvpName(match?.mvp || '');
+  }, [match?._id, match?.mvpVoting, match?.mvp]);
 
   useEffect(() => {
     if (isOpen && match?._id) {
@@ -56,6 +66,12 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
             if (res.data?.analysis) {
               setAnalysisData(res.data.analysis);
             }
+            if (res.data?.match?.mvpVoting) {
+              setMvpVotingData(res.data.match.mvpVoting);
+            }
+            if (res.data?.match?.mvp !== undefined) {
+              setFinalMvpName(res.data.match.mvp);
+            }
           })
           .catch((err) => {
             console.error('Erreur chargement analyse du match :', err);
@@ -66,10 +82,16 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       }
     } else {
       document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
       setReactions([]);
       setShowChat(false);
       setSelectedHighlight(null);
     }
+
+    return () => {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    };
   }, [isOpen, match?._id]);
 
   if (!isOpen || !match) return null;
@@ -214,7 +236,50 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     return true;
   });
 
-  const mvpPlayer = analysisData?.playerStats?.find((p) => p.mvpBadge) || analysisData?.playerStats?.[0];
+  const isVoteClosed = mvpVotingData?.status === 'closed';
+  const dwtMatchPlayers = (analysisData?.playerStats || []).filter((p) => p.team === 'DWT');
+  const candidateNames = dwtMatchPlayers.length > 0
+    ? dwtMatchPlayers.map((p) => p.gamertag)
+    : (match?.confirmedPlayers || []);
+
+  const mvpVotesList = Array.isArray(mvpVotingData?.votes) ? mvpVotingData.votes : [];
+  const totalMvpVotes = mvpVotesList.length;
+
+  const handleCastMvpVote = async (candidateGamertag) => {
+    if (!match?._id || isVoteClosed || votingMvp) return;
+    try {
+      setVotingMvp(true);
+      let viewerKey = '';
+      try {
+        viewerKey = localStorage.getItem('dwt_viewer_vote_id');
+        if (!viewerKey) {
+          viewerKey = `viewer_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          localStorage.setItem('dwt_viewer_vote_id', viewerKey);
+        }
+      } catch {
+        viewerKey = `viewer_${Date.now()}`;
+      }
+
+      const res = await API.post(`/matches/${match._id}/mvp-vote`, {
+        candidateGamertag,
+        voterId: viewerKey
+      });
+
+      if (res.data?.mvpVoting) {
+        setMvpVotingData(res.data.mvpVoting);
+      }
+      setVotedCandidate(candidateGamertag);
+      setVoteFeedback(`Vote enregistré pour ${candidateGamertag}`);
+    } catch (err) {
+      setVoteFeedback(err.response?.data?.message || 'Erreur lors du vote MVP');
+    } finally {
+      setVotingMvp(false);
+    }
+  };
+
+  const mvpPlayer = isVoteClosed
+    ? (analysisData?.playerStats?.find((p) => p.gamertag === finalMvpName || p.mvpBadge) || analysisData?.playerStats?.[0])
+    : null;
   const highlightsList = analysisData?.highlights || [];
   const roundsOrMaps = analysisData?.roundsOrMaps || [];
   const keyEvents = analysisData?.keyEvents || [];
@@ -232,6 +297,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
         padding: '12px',
         position: 'fixed',
         inset: 0,
+        overflowY: 'auto',
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -1041,11 +1107,79 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
           </div>
 
           {/* ======================================================== */}
-          {/* COLONNE DROITE : STATISTIQUES COMPLÈTES DES JOUEURS     */}
+          {/* COLONNE DROITE : VOTE MVP & STATISTIQUES JOUEURS          */}
           {/* ======================================================== */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {/* Carte MVP en Vedette */}
-            {mvpPlayer && (
+            {/* Panneau Vote MVP (Joueurs & Visionnages) tant que le vote n'est pas terminé */}
+            {!isVoteClosed ? (
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, rgba(56,189,248,0.12) 0%, #0c111e 100%)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  borderRadius: '12px',
+                  padding: '16px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Award size={18} color="#38bdf8" />
+                    <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '12px', fontWeight: '900', color: '#fff' }}>
+                      VOTE MVP DU MATCH
+                    </span>
+                  </div>
+                  <span style={{ fontSize: '10px', background: 'rgba(56,189,248,0.2)', color: '#38bdf8', padding: '2px 8px', borderRadius: '4px', fontWeight: '800' }}>
+                    {totalMvpVotes} vote{totalMvpVotes > 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                <p style={{ fontSize: '11px', color: '#94a3b8', margin: '0 0 12px', lineHeight: 1.4 }}>
+                  Le MVP officiel sera affiché dès que le vote des joueurs et des visionnages sera terminé. Votez pour le meilleur joueur DWT :
+                </p>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {candidateNames.map((name) => {
+                    const cVotes = mvpVotesList.filter((v) => v.candidateGamertag === name).length;
+                    const pct = totalMvpVotes > 0 ? Math.round((cVotes / totalMvpVotes) * 100) : 0;
+                    const isVoted = votedCandidate === name;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        disabled={votingMvp}
+                        onClick={() => handleCastMvpVote(name)}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          background: isVoted ? 'rgba(230, 0, 0, 0.2)' : 'rgba(255,255,255,0.04)',
+                          border: isVoted ? '1px solid #e60000' : '1px solid rgba(255,255,255,0.1)',
+                          borderRadius: '8px',
+                          padding: '8px 10px',
+                          color: '#fff',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontWeight: '800' }}>
+                          <span>{name}</span>
+                          <span style={{ fontSize: '11px', color: '#38bdf8' }}>{cVotes} ({pct}%)</span>
+                        </div>
+                        <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: isVoted ? '#e60000' : '#38bdf8', transition: 'width 0.3s' }} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {voteFeedback && (
+                  <div style={{ marginTop: '10px', fontSize: '11px', color: '#22c55e', fontWeight: '700' }}>
+                    {voteFeedback}
+                  </div>
+                )}
+              </div>
+            ) : mvpPlayer && (
               <div
                 style={{
                   background: 'linear-gradient(135deg, rgba(230,0,0,0.2) 0%, #0c111e 100%)',
@@ -1073,7 +1207,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     fontFamily: '"Orbitron", sans-serif'
                   }}
                 >
-                  MVP DU MATCH
+                  MVP ÉLU DU MATCH
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
@@ -1100,7 +1234,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                       {mvpPlayer.gamertag}
                     </div>
                     <div style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
-                      {mvpPlayer.agentOrChampion || 'Roster DWT'} • Rating {mvpPlayer.rating}
+                      {mvpPlayer.agentOrChampion || 'Roster DWT'} • Rating {mvpPlayer.rating} • {totalMvpVotes} vote{totalMvpVotes > 1 ? 's' : ''}
                     </div>
                   </div>
                 </div>
@@ -1114,21 +1248,21 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>RATIO K/D</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>RATIO</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#22c55e', fontFamily: '"Orbitron", monospace' }}>
                       {(mvpPlayer.kills / Math.max(mvpPlayer.deaths, 1)).toFixed(2)}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>ACS</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>NOTE</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#facc15', fontFamily: '"Orbitron", monospace' }}>
-                      {mvpPlayer.acs || 285}
+                      {mvpPlayer.rating}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>HS %</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>VOTES</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#38bdf8', fontFamily: '"Orbitron", monospace' }}>
-                      {mvpPlayer.headshotPct || 32}%
+                      {totalMvpVotes}
                     </div>
                   </div>
                 </div>

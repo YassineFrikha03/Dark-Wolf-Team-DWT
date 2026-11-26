@@ -462,6 +462,18 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const [isSlideDragOver, setIsSlideDragOver] = useState(false);
   const slideFileInputRef = useRef(null);
 
+  // Rafraîchissement léger des matchs uniquement (évite de bloquer l'UI ou le scroll)
+  const refreshMatchesOnly = async () => {
+    try {
+      const res = await API.get('/matches');
+      if (res.data?.matches) {
+        setMatches(res.data.matches);
+      }
+    } catch (err) {
+      console.error('Erreur rafraîchissement matchs :', err);
+    }
+  };
+
   // Récupération complète des données de l'API
   const fetchAllData = async () => {
     setLoading(true);
@@ -6127,7 +6139,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
             <SectionErrorBoundary sectionName="Analyses & Highlights" onReset={fetchAllData}>
               <MatchHighlightsAdminSection
                 matches={matches}
-                onRefreshMatches={fetchAllData}
+                onRefreshMatches={refreshMatchesOnly}
                 showToast={showToast}
                 openConfirm={openConfirm}
               />

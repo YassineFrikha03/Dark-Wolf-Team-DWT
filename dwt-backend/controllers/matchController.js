@@ -91,8 +91,16 @@ const updateMatch = async (req, res, next) => {
       });
     }
 
-    // Si le match vient d'être marqué comme terminé, résoudre automatiquement les pronostics des fans
+    // Si le match vient d'être marqué comme terminé, générer automatiquement les 2-3 highlights et résoudre les pronostics
     if (match.status === 'finished') {
+      if (!match.analysis || !match.analysis.highlights || match.analysis.highlights.length === 0) {
+        try {
+          await buildAndSaveAnalysis(match);
+        } catch (err) {
+          console.error('Erreur lors de la génération auto des highlights :', err.message);
+        }
+      }
+
       try {
         const { resolvePredictionsForMatch } = require('./predictionController');
         resolvePredictionsForMatch(match._id, match).catch((err) =>
@@ -221,185 +229,188 @@ const GAME_ANALYSIS_PRESETS = {
 
 const getPresetForGame = (gameName = '') => {
   const g = (gameName || '').toLowerCase();
-  if (g.includes('foot') || g.includes('fifa') || g.includes('ea') || g.includes('pes') || g.includes('fc')) {
+  if (g.includes('lol') || g.includes('league of legends') || g.includes('dota')) {
+    return GAME_ANALYSIS_PRESETS.lol;
+  }
+  if (g.includes('rocket')) return GAME_ANALYSIS_PRESETS.rocket;
+  if (g.includes('valorant')) return GAME_ANALYSIS_PRESETS.valorant;
+  if (g.includes('cs') || g.includes('counter')) return GAME_ANALYSIS_PRESETS.cs;
+  if (g.includes('foot') || g.includes('fifa') || g.includes('ea fc') || g.includes('ea sports') || g.includes('pes') || /\bfc\b/i.test(g)) {
     return GAME_ANALYSIS_PRESETS.football;
   }
-  if (g.includes('val')) return GAME_ANALYSIS_PRESETS.valorant;
-  if (g.includes('cs') || g.includes('counter')) return GAME_ANALYSIS_PRESETS.cs;
-  if (g.includes('lol') || g.includes('league')) return GAME_ANALYSIS_PRESETS.lol;
-  if (g.includes('rocket')) return GAME_ANALYSIS_PRESETS.rocket;
   return GAME_ANALYSIS_PRESETS.default;
 };
 
-// @desc    Lancer / générer l'analyse complète d'un match (statistiques joueurs, cartes, timeline, 2-3 highlights)
-// @route   POST /api/matches/:id/analyze
-// @access  Privé (Admin / Modérateur)
-const generateMatchAnalysis = async (req, res, next) => {
-  try {
-    const match = await Match.findById(req.params.id);
-    if (!match) {
-      return res.status(404).json({
-        success: false,
-        message: 'Match introuvable'
-      });
-    }
+// Helper interne réutilisable : générer et sauvegarder l'analyse complète et les 2-3 highlights d'un match
+const buildAndSaveAnalysis = async (match) => {
+  const preset = getPresetForGame(match.game);
+  const opponentName = match.opponent || 'Adversaire';
+  const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
 
-    const preset = getPresetForGame(match.game);
-    const opponentName = match.opponent || 'Adversaire';
-    const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
+  // Récupérer les vrais joueurs DWT associés au jeu ou utiliser confirmedPlayers
+  let dwtRosterNames = [];
+  if (match.confirmedPlayers && match.confirmedPlayers.length > 0) {
+    dwtRosterNames = [...match.confirmedPlayers];
+  }
 
-    // Récupérer les vrais joueurs DWT associés au jeu ou utiliser les confirmedPlayers / défauts
-    let dwtRosterNames = [];
-    if (match.confirmedPlayers && match.confirmedPlayers.length > 0) {
-      dwtRosterNames = [...match.confirmedPlayers];
-    }
+  // Priorité 1 : joueurs réels du même jeu dans la base
+  if (dwtRosterNames.length < 5) {
+    const gamePlayers = await Player.find({
+      game: { $regex: new RegExp(match.game.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
+      isActive: true
+    }).limit(5);
 
-    if (dwtRosterNames.length < 5) {
-      const dbPlayers = await Player.find({
-        $or: [
-          { game: { $regex: new RegExp(match.game, 'i') } },
-          { active: true }
-        ]
-      }).limit(5);
-
-      dbPlayers.forEach((p) => {
-        const tag = p.gamertag || p.pseudo || p.name;
-        if (tag && !dwtRosterNames.includes(tag)) {
-          dwtRosterNames.push(tag);
-        }
-      });
-    }
-
-    dwtRosterNames = dwtRosterNames.filter(Boolean);
-    const defaultDwtNames = preset.type === 'football'
-      ? ['GhostWolf_01', 'Frikha', 'ShadowFang', 'AlphaStriker', 'DarkStriker']
-      : ['ShadowFang', 'ApexWolf', 'Vexen', 'FrostBite', 'ChronoAlpha'];
-
-    defaultDwtNames.forEach((n) => {
-      if (dwtRosterNames.length < 5 && !dwtRosterNames.includes(n)) {
-        dwtRosterNames.push(n);
+    gamePlayers.forEach((p) => {
+      const tag = p.gamertag || p.pseudo || p.name;
+      if (tag && !dwtRosterNames.includes(tag)) {
+        dwtRosterNames.push(tag);
       }
     });
-    dwtRosterNames = dwtRosterNames.slice(0, 5);
+  }
 
-    const opponentRosterNames = preset.type === 'football'
-      ? [
-          `${opponentName} Buteur`,
-          `${opponentName} Meneur`,
-          `${opponentName} Ailier`,
-          `${opponentName} Défenseur`,
-          `${opponentName} Gardien`
-        ]
-      : [
-          `${opponentTag} Viper`,
-          `${opponentTag} Nexus`,
-          `${opponentTag} Spectre`,
-          `${opponentTag} Blade`,
-          `${opponentTag} Echo`
-        ];
+  // Priorité 2 : si moins de 3 joueurs trouvés pour ce jeu précis, compléter avec les autres joueurs actifs du club
+  if (dwtRosterNames.length < 3) {
+    const fallbackPlayers = await Player.find({ isActive: true }).limit(5);
+    fallbackPlayers.forEach((p) => {
+      const tag = p.gamertag || p.pseudo || p.name;
+      if (tag && !dwtRosterNames.includes(tag)) {
+        dwtRosterNames.push(tag);
+      }
+    });
+  }
 
-    const realScoreDWT = typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
-    const realScoreOpp = typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
-    const isDwtWinner = realScoreDWT >= realScoreOpp;
+  dwtRosterNames = dwtRosterNames.filter(Boolean).slice(0, 5);
+  if (dwtRosterNames.length === 0) {
+    dwtRosterNames = preset.type === 'football'
+      ? ['CYRSO', 'GhostWolf_01', 'Frikha']
+      : ['Ghost Wolf', 'ShadowFang', 'NightWolf'];
+  }
 
-    // Cartes ou Périodes jouées (adapté au sport/jeu)
-    const roundsOrMaps = [];
+  // Enregistrer la liste réelle des joueurs DWT ayant disputé ce match si absente
+  if (!match.confirmedPlayers || match.confirmedPlayers.length === 0) {
+    match.confirmedPlayers = [...dwtRosterNames];
+  }
+
+  const opponentRosterNames = preset.type === 'football'
+    ? [
+        `${opponentName} Buteur`,
+        `${opponentName} Meneur`,
+        `${opponentName} Ailier`,
+        `${opponentName} Défenseur`,
+        `${opponentName} Gardien`
+      ].slice(0, Math.max(dwtRosterNames.length, 3))
+    : [
+        `${opponentTag} Viper`,
+        `${opponentTag} Nexus`,
+        `${opponentTag} Spectre`,
+        `${opponentTag} Blade`,
+        `${opponentTag} Echo`
+      ].slice(0, Math.max(dwtRosterNames.length, 3));
+
+  const realScoreDWT = typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
+  const realScoreOpp = typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
+  const isDwtWinner = realScoreDWT >= realScoreOpp;
+
+  // Cartes ou Périodes jouées (adapté au sport/jeu)
+  const roundsOrMaps = [];
+  if (preset.type === 'football') {
+    const stadiumName = preset.maps[0] || 'eFootball Stadium Arena';
+    roundsOrMaps.push({
+      mapName: `${stadiumName} - 1ère Mi-temps`,
+      scoreDWT: Math.floor(realScoreDWT / 2),
+      scoreOpponent: Math.floor(realScoreOpp / 2),
+      winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
+      duration: '45:00'
+    });
+    roundsOrMaps.push({
+      mapName: `${stadiumName} - 2ème Mi-temps`,
+      scoreDWT: realScoreDWT,
+      scoreOpponent: realScoreOpp,
+      winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
+      duration: '90:00'
+    });
+  } else {
+    const mapCount = match.format === 'BO1' ? 1 : Math.max(2, Math.max(1, realScoreDWT) + realScoreOpp);
+    const availableMaps = [...preset.maps];
+
+    for (let m = 0; m < mapCount; m++) {
+      const mapName = availableMaps[m % availableMaps.length] || `Carte ${m + 1}`;
+      let mScoreDWT = 13;
+      let mScoreOpp = Math.floor(Math.random() * 5) + 7;
+
+      if (!isDwtWinner && m === 0) {
+        mScoreDWT = Math.floor(Math.random() * 4) + 8;
+        mScoreOpp = 13;
+      }
+
+      roundsOrMaps.push({
+        mapName,
+        scoreDWT: mScoreDWT,
+        scoreOpponent: mScoreOpp,
+        winner: mScoreDWT > mScoreOpp ? 'DWT' : opponentName,
+        duration: `${Math.floor(Math.random() * 12) + 28}:${Math.floor(Math.random() * 50) + 10}`
+      });
+    }
+  }
+
+  // Statistiques des joueurs DWT (adaptées au jeu et au score réels)
+  const playerStats = [];
+  let topRating = 0;
+  let mvpPlayerName = dwtRosterNames[0];
+
+  dwtRosterNames.forEach((gamertag, idx) => {
+    let kills, deaths, assists, rating, adr, acs, headshotPct, firstBloods;
+
     if (preset.type === 'football') {
-      const stadiumName = preset.maps[0] || 'eFootball Stadium Arena';
-      roundsOrMaps.push({
-        mapName: `${stadiumName} - 1ère Mi-temps`,
-        scoreDWT: Math.floor(realScoreDWT / 2),
-        scoreOpponent: Math.floor(realScoreOpp / 2),
-        winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
-        duration: '45:00'
-      });
-      roundsOrMaps.push({
-        mapName: `${stadiumName} - 2ème Mi-temps`,
-        scoreDWT: realScoreDWT,
-        scoreOpponent: realScoreOpp,
-        winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
-        duration: '90:00'
-      });
+      const isLead = idx === 0;
+      kills = realScoreDWT > 0 && isLead ? realScoreDWT : 0; // Buts réels (0 si score 0-0)
+      assists = realScoreDWT > 0 && idx === 1 ? 1 : 0; // Passes décisives réelles
+      deaths = 0;
+      firstBloods = isLead ? 3 : 1; // Tirs cadrés
+      headshotPct = idx === dwtRosterNames.length - 1 ? 90 : Math.floor(Math.random() * 12) + 82; // Précision passes %
+      adr = Math.floor(Math.random() * 10) + 52;
+      acs = Math.floor(Math.random() * 25) + 75;
+      rating = Number((7.8 + (isLead ? 1.1 : Math.random() * 0.7)).toFixed(2));
     } else {
-      const mapCount = match.format === 'BO1' ? 1 : Math.max(2, Math.max(1, realScoreDWT) + realScoreOpp);
-      const availableMaps = [...preset.maps];
-
-      for (let m = 0; m < mapCount; m++) {
-        const mapName = availableMaps[m % availableMaps.length] || `Carte ${m + 1}`;
-        let mScoreDWT = 13;
-        let mScoreOpp = Math.floor(Math.random() * 5) + 7;
-
-        if (!isDwtWinner && m === 0) {
-          mScoreDWT = Math.floor(Math.random() * 4) + 8;
-          mScoreOpp = 13;
-        }
-
-        roundsOrMaps.push({
-          mapName,
-          scoreDWT: mScoreDWT,
-          scoreOpponent: mScoreOpp,
-          winner: mScoreDWT > mScoreOpp ? 'DWT' : opponentName,
-          duration: `${Math.floor(Math.random() * 12) + 28}:${Math.floor(Math.random() * 50) + 10}`
-        });
-      }
+      const isTopFragger = idx === 0;
+      kills = isTopFragger ? Math.floor(Math.random() * 7) + 22 : Math.floor(Math.random() * 10) + 12;
+      deaths = Math.floor(Math.random() * 6) + 10;
+      assists = Math.floor(Math.random() * 9) + 4;
+      rating = Number(((kills / Math.max(deaths, 1)) * 0.95 + 0.15).toFixed(2));
+      adr = isTopFragger ? Math.floor(Math.random() * 30) + 165 : Math.floor(Math.random() * 40) + 120;
+      acs = isTopFragger ? Math.floor(Math.random() * 40) + 270 : Math.floor(Math.random() * 60) + 190;
+      headshotPct = Math.floor(Math.random() * 22) + 22;
+      firstBloods = isTopFragger ? Math.floor(Math.random() * 3) + 4 : Math.floor(Math.random() * 3) + 1;
     }
 
-    // Statistiques des joueurs DWT (adaptées au jeu réel)
-    const playerStats = [];
-    let topRating = 0;
-    let mvpPlayerName = dwtRosterNames[0];
+    if (rating > topRating) {
+      topRating = rating;
+      mvpPlayerName = gamertag;
+    }
 
-    dwtRosterNames.forEach((gamertag, idx) => {
-      let kills, deaths, assists, rating, adr, acs, headshotPct, firstBloods;
-
-      if (preset.type === 'football') {
-        const isMvp = idx === 0;
-        kills = isMvp ? Math.max(realScoreDWT, 1) : 0; // Buts
-        assists = isMvp ? Math.floor(Math.random() * 2) : (idx === 1 ? 1 : 0); // Passes décisives
-        deaths = 0; // Pas de morts en football
-        firstBloods = isMvp ? 4 : 2; // Tirs cadrés
-        headshotPct = idx === 4 ? 6 : Math.floor(Math.random() * 15) + 82; // Taux de passes réussies (%) ou arrêts
-        adr = Math.floor(Math.random() * 10) + 52; // Possession individuelle (%)
-        acs = Math.floor(Math.random() * 30) + 85; // Ballons touchés
-        rating = Number((8.2 + (isMvp ? 1.1 : Math.random() * 0.8)).toFixed(2));
-      } else {
-        const isTopFragger = idx === 0;
-        kills = isTopFragger ? Math.floor(Math.random() * 7) + 24 : Math.floor(Math.random() * 10) + 14;
-        deaths = Math.floor(Math.random() * 6) + 11;
-        assists = Math.floor(Math.random() * 9) + 4;
-        rating = Number(((kills / Math.max(deaths, 1)) * 0.95 + 0.15).toFixed(2));
-        adr = isTopFragger ? Math.floor(Math.random() * 30) + 165 : Math.floor(Math.random() * 40) + 120;
-        acs = isTopFragger ? Math.floor(Math.random() * 40) + 270 : Math.floor(Math.random() * 60) + 190;
-        headshotPct = Math.floor(Math.random() * 22) + 22;
-        firstBloods = isTopFragger ? Math.floor(Math.random() * 3) + 4 : Math.floor(Math.random() * 3) + 1;
-      }
-
-      if (rating > topRating) {
-        topRating = rating;
-        mvpPlayerName = gamertag;
-      }
-
-      playerStats.push({
-        gamertag,
-        team: 'DWT',
-        agentOrChampion: preset.agents[idx % preset.agents.length] || 'Titulaire DWT',
-        kills,
-        deaths,
-        assists,
-        rating,
-        adr,
-        acs,
-        headshotPct,
-        firstBloods,
-        mvpBadge: false
-      });
+    playerStats.push({
+      gamertag,
+      team: 'DWT',
+      agentOrChampion: preset.agents[idx % preset.agents.length] || 'Titulaire DWT',
+      kills,
+      deaths,
+      assists,
+      rating,
+      adr,
+      acs,
+      headshotPct,
+      firstBloods,
+      mvpBadge: false
     });
+  });
 
-    // Marquer l'élu MVP
-    const mvpObj = playerStats.find((p) => p.gamertag === mvpPlayerName);
-    if (mvpObj) {
-      mvpObj.mvpBadge = true;
-    }
+  // Si le vote MVP est déjà clôturé, respecter le gagnant du vote ; sinon marquer le leader provisoire dans playerStats seulement si vote clos
+  const isVoteClosed = match.mvpVoting?.status === 'closed';
+  const finalMvpName = isVoteClosed && match.mvp ? match.mvp : mvpPlayerName;
+  const mvpObj = playerStats.find((p) => p.gamertag === finalMvpName) || playerStats[0];
+  if (isVoteClosed && mvpObj) {
+    mvpObj.mvpBadge = true;
+  }
 
     // Statistiques des joueurs adverses
     opponentRosterNames.forEach((gamertag, idx) => {
@@ -816,27 +827,194 @@ const generateMatchAnalysis = async (req, res, next) => {
       ];
     }
 
-    // Sauvegarder dans le match
-    match.mvp = mvpPlayerName;
-    match.analysis = {
-      analyzedAt: new Date(),
-      summary: `Analyse détaillée de la confrontation en ${match.game} face à ${opponentName}. Victoire stratégique avec un contrôle exemplaire des rounds clés et une performance dominante de ${mvpPlayerName}.`,
-      mvp: {
-        gamertag: mvpPlayerName,
-        rating: topRating,
-        reason: `Meilleur impact combat avec ${mvpObj?.kills || 24} éliminations et un rating de ${topRating}.`
-      },
-      roundsOrMaps,
-      keyEvents,
-      playerStats,
-      highlights
-    };
+  // Sauvegarder dans le match : le MVP officiel est affiché uniquement une fois le vote clos
+  match.mvp = isVoteClosed ? finalMvpName : '';
+  match.analysis = {
+    analyzedAt: new Date(),
+    summary: `Analyse détaillée de la confrontation en ${match.game} face à ${opponentName} (${realScoreDWT} - ${realScoreOpp}).`,
+    mvp: {
+      gamertag: isVoteClosed ? finalMvpName : '',
+      rating: topRating,
+      reason: isVoteClosed
+        ? `MVP élu par les joueurs et les visionnages avec un rating de ${topRating}.`
+        : 'Vote MVP en cours par les joueurs et les visionnages.'
+    },
+    roundsOrMaps,
+    keyEvents,
+    playerStats,
+    highlights
+  };
 
-    await match.save();
+  match.markModified('analysis');
+  await match.save();
+  return match;
+};
+
+// @desc    Lancer / générer l'analyse complète d'un match (statistiques joueurs, cartes, timeline, 2-3 highlights)
+// @route   POST /api/matches/:id/analyze
+// @access  Privé (Admin / Modérateur)
+const generateMatchAnalysis = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match introuvable'
+      });
+    }
+
+    await buildAndSaveAnalysis(match);
 
     res.status(200).json({
       success: true,
       message: 'Analyse complète du match et highlights générés avec succès',
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Voter pour le MVP d'un match (joueurs et spectateurs / visionnages)
+// @route   POST /api/matches/:id/mvp-vote
+// @access  Public / OptionalAuth
+const voteMatchMvp = async (req, res, next) => {
+  try {
+    const { candidateGamertag, voterId: clientVoterId, voterName: clientVoterName } = req.body;
+    if (!candidateGamertag || !candidateGamertag.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Le nom du joueur candidat est requis pour voter'
+      });
+    }
+
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match introuvable'
+      });
+    }
+
+    if (match.mvpVoting?.status === 'closed') {
+      return res.status(400).json({
+        success: false,
+        message: 'Le vote MVP pour ce match est déjà terminé'
+      });
+    }
+
+    if (!match.mvpVoting) {
+      match.mvpVoting = { status: 'open', votes: [] };
+    }
+
+    const isPlayerUser = req.user && ['player', 'admin', 'moderator'].includes(req.user.role);
+    const voterType = isPlayerUser ? 'player' : 'viewer';
+    const voterId = req.user?._id?.toString() || clientVoterId || `anon_${req.ip}`;
+    const voterName = req.user?.gamertag || req.user?.name || clientVoterName || 'Spectateur';
+
+    // Mettre à jour le vote si ce votant a déjà voté, sinon l'ajouter
+    const existingVoteIdx = match.mvpVoting.votes.findIndex((v) => v.voterId === voterId);
+    if (existingVoteIdx !== -1) {
+      match.mvpVoting.votes[existingVoteIdx].candidateGamertag = candidateGamertag.trim();
+      match.mvpVoting.votes[existingVoteIdx].votedAt = new Date();
+    } else {
+      match.mvpVoting.votes.push({
+        voterId,
+        voterName,
+        voterType,
+        candidateGamertag: candidateGamertag.trim(),
+        votedAt: new Date()
+      });
+    }
+
+    match.markModified('mvpVoting');
+    await match.save();
+
+    res.status(200).json({
+      success: true,
+      message: `Vote enregistré pour ${candidateGamertag.trim()}`,
+      mvpVoting: match.mvpVoting,
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Clôturer le vote MVP (joueurs + visionnages) et afficher le MVP final
+// @route   POST /api/matches/:id/mvp-vote/close
+// @access  Privé (Admin / Modérateur)
+const closeMatchMvpVote = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match introuvable'
+      });
+    }
+
+    const votes = match.mvpVoting?.votes || [];
+    const tally = {};
+    votes.forEach((v) => {
+      tally[v.candidateGamertag] = (tally[v.candidateGamertag] || 0) + 1;
+    });
+
+    let winnerGamertag = req.body?.forcedMvp || '';
+    if (!winnerGamertag) {
+      const sorted = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+      if (sorted.length > 0) {
+        winnerGamertag = sorted[0][0];
+      } else {
+        // Si aucun vote n'a encore été saisi, prendre le meilleur joueur DWT selon le rating ou confirmedPlayers[0]
+        const dwtStats = (match.analysis?.playerStats || []).filter((p) => p.team === 'DWT');
+        const bestStat = [...dwtStats].sort((a, b) => (b.rating || 0) - (a.rating || 0))[0];
+        winnerGamertag = bestStat?.gamertag || match.confirmedPlayers?.[0] || 'CYRSO';
+      }
+    }
+
+    match.mvpVoting = {
+      status: 'closed',
+      closedAt: new Date(),
+      votes
+    };
+    match.mvp = winnerGamertag;
+
+    if (match.analysis) {
+      const stats = match.analysis.playerStats || [];
+      let winnerRating = 8.8;
+      stats.forEach((p) => {
+        if (p.gamertag === winnerGamertag && p.team === 'DWT') {
+          p.mvpBadge = true;
+          winnerRating = p.rating || 9.0;
+        } else {
+          p.mvpBadge = false;
+        }
+      });
+
+      match.analysis.mvp = {
+        gamertag: winnerGamertag,
+        rating: winnerRating,
+        reason: votes.length > 0
+          ? `MVP élu à l'issue du vote (${votes.length} vote${votes.length > 1 ? 's' : ''} des joueurs et visionnages).`
+          : `MVP désigné à la clôture du vote (note de match ${winnerRating}/10).`
+      };
+      match.markModified('analysis');
+    }
+
+    match.markModified('mvpVoting');
+    await match.save();
+
+    // Résoudre les pronostics MVP en attente pour ce match
+    try {
+      const { resolvePredictionsForMatch } = require('./predictionController');
+      resolvePredictionsForMatch(match._id, match).catch(() => {});
+    } catch {}
+
+    res.status(200).json({
+      success: true,
+      message: `Vote MVP clôturé. MVP officiel du match : ${winnerGamertag}`,
+      mvp: winnerGamertag,
       match
     });
   } catch (error) {
@@ -859,8 +1037,7 @@ const getMatchAnalysis = async (req, res, next) => {
 
     // Si aucune analyse n'existe encore, on la génère automatiquement pour que le visionnage soit immédiatement enrichi
     if (!match.analysis || !match.analysis.highlights || match.analysis.highlights.length === 0) {
-      req.params.id = match._id;
-      return generateMatchAnalysis(req, res, next);
+      await buildAndSaveAnalysis(match);
     }
 
     res.status(200).json({
@@ -1196,5 +1373,7 @@ module.exports = {
   publishHighlight,
   createHighlight,
   updateHighlight,
-  deleteHighlight
+  deleteHighlight,
+  voteMatchMvp,
+  closeMatchMvpVote
 };

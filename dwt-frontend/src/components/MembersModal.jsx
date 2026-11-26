@@ -42,6 +42,9 @@ const MembersModal = ({ isOpen, onClose, selectedGame = 'All', players = [] }) =
     } else {
       document.body.style.overflow = '';
     }
+    return () => {
+      document.body.style.overflow = '';
+    };
   }, [isOpen]);
 
   // Sync if selectedGame changes from outside

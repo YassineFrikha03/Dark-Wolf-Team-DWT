@@ -12,13 +12,19 @@ const {
   publishHighlight,
   createHighlight,
   updateHighlight,
-  deleteHighlight
+  deleteHighlight,
+  voteMatchMvp,
+  closeMatchMvpVote
 } = require('../controllers/matchController');
-const { protect, authorize } = require('../middlewares/auth');
+const { protect, authorize, optionalAuth } = require('../middlewares/auth');
 
 router.get('/', getMatches);
 router.get('/:id', getMatchById);
 router.get('/:id/analysis', getMatchAnalysis);
+
+// Vote MVP ouvert aux joueurs et aux spectateurs (visionnages)
+router.post('/:id/mvp-vote', optionalAuth, voteMatchMvp);
+router.post('/:id/mvp-vote/close', protect, authorize('admin', 'moderator'), closeMatchMvpVote);
 
 // RSVP pour les joueurs
 router.post('/:id/rsvp', protect, rsvpMatch);

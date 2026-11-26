@@ -192,8 +192,16 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
 
   // Arrêter la diffusion et sauvegarder la vidéo directement sur le serveur
   const stopBroadcastAndSave = async () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        recorder.onstop = () => resolve();
+        try {
+          recorder.stop();
+        } catch {
+          resolve();
+        }
+      });
     }
 
     stopCapture();
@@ -206,7 +214,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     }
 
     try {
-      showToast?.('Finalisation et téléversement de la VOD sur le serveur DWT...', 'info');
+      showToast?.('Enregistrement de la vidéo du match et génération des 2 à 3 highlights...', 'info');
       setIsUploading(true);
 
       const blob = new Blob(chunks, { type: 'video/webm' });
@@ -223,17 +231,19 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
 
       const vodUrl = res.data?.path || res.data?.url;
 
-      // Mettre à jour le match avec la VOD locale
+      // Mettre à jour le match comme terminé avec VOD enregistrée (déclenche automatiquement les 2-3 highlights)
       await API.put(`/matches/${match._id}`, {
         status: 'finished',
         streamUrl: vodUrl,
-        vodUrl: vodUrl
+        vodUrl: vodUrl,
+        isRecorded: true,
+        recordedAt: new Date().toISOString()
       });
 
-      // Lancer automatiquement l'analyse du match
+      // S'assurer que l'analyse complète et les 2-3 highlights sont prêts dans son espace
       await API.post(`/matches/${match._id}/analyze`).catch(() => {});
 
-      showToast?.('Match enregistré avec succès sur le serveur ! Analyse et highlights prêts.', 'success');
+      showToast?.('Match enregistré avec succès ! 2 à 3 highlights créés dans son espace.', 'success');
       onMatchUpdated?.();
       onClose();
     } catch (err) {
@@ -275,7 +285,9 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
       // Mettre à jour le match
       await API.put(`/matches/${match._id}`, {
         streamUrl: uploadedPath,
-        vodUrl: uploadedPath
+        vodUrl: uploadedPath,
+        isRecorded: true,
+        recordedAt: new Date().toISOString()
       });
 
       showToast?.('Fichier vidéo du match téléversé avec succès sur le serveur DWT !', 'success');
@@ -306,7 +318,8 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 99999,
-        padding: '16px'
+        padding: '16px',
+        overflowY: 'auto'
       }}
       onClick={() => {
         if (!isBroadcasting) onClose();

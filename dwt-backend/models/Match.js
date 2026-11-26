@@ -50,9 +50,35 @@ const matchSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    isRecorded: {
+      type: Boolean,
+      default: false
+    },
+    recordedAt: {
+      type: Date
+    },
     mvp: {
       type: String,
       default: ''
+    },
+    mvpVoting: {
+      status: {
+        type: String,
+        enum: ['open', 'closed'],
+        default: 'open'
+      },
+      closedAt: {
+        type: Date
+      },
+      votes: [
+        {
+          voterId: { type: String, required: true },
+          voterName: { type: String, default: 'Spectateur' },
+          voterType: { type: String, enum: ['player', 'viewer'], default: 'viewer' },
+          candidateGamertag: { type: String, required: true },
+          votedAt: { type: Date, default: Date.now }
+        }
+      ]
     },
     isScrim: {
       type: Boolean,

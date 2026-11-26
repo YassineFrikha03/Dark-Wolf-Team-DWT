@@ -5,37 +5,52 @@ import {
   Sparkles,
   Trophy,
   ExternalLink,
-  Check,
   Clock,
   Video,
   FileText,
   Eye,
   Radio,
   User,
+  Users,
+  Calendar,
   Plus,
   Edit3,
   Trash2,
   Upload,
   X,
   Search,
+  Award,
   CheckCircle2
 } from 'lucide-react';
 import API from '../services/api';
 import { SOCIAL_LINKS } from '../config/socialLinks';
 import LiveMatchModal from './LiveMatchModal';
 import NativeBroadcasterModal from './NativeBroadcasterModal';
+import { getCleanEmbedUrl } from './VideoPlayerModal';
+
+const isNativeMediaUrl = (url = '') => {
+  const clean = (url || '').trim().toLowerCase();
+  return (
+    clean.startsWith('blob:') ||
+    clean.startsWith('data:video') ||
+    clean.includes('/uploads/') ||
+    /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(clean)
+  );
+};
 
 const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast, openConfirm }) => {
   const [localMatches, setLocalMatches] = useState(Array.isArray(matches) ? matches : []);
   const [selectedMatchId, setSelectedMatchId] = useState(() => (Array.isArray(matches) && matches[0]?._id) || '');
   const [analyzingMatchId, setAnalyzingMatchId] = useState(null);
   const [publishingHighlightId, setPublishingHighlightId] = useState(null);
+  const [closingMvpVoteId, setClosingMvpVoteId] = useState(null);
+  const [activeVideoHighlightId, setActiveVideoHighlightId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Modale de prévisualisation du visionnage public (3 colonnes)
+  // Modale de prévisualisation du visionnage public (3 colonnes + Vote MVP)
   const [previewMatch, setPreviewMatch] = useState(null);
 
-  // Modale de Studio de Diffusion Natif
+  // Modale de Studio de Diffusion Natif (Enregistrement Auto Live -> VOD)
   const [showBroadcasterModal, setShowBroadcasterModal] = useState(false);
 
   // Modale de synchronisation YouTube
@@ -45,7 +60,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
   });
 
-  // Modale de création / édition de highlight
+  // Modale de création / édition manuelle de highlight
   const [highlightModal, setHighlightModal] = useState({
     isOpen: false,
     isEditing: false,
@@ -64,17 +79,28 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
   const clipFileInputRef = useRef(null);
   const autoAnalyzedRef = useRef({});
 
-  // Synchroniser la liste des matches lors du rafraîchissement des props
+  // Déverrouiller systématiquement le scroll dès qu'aucune modale n'est ouverte ou au démontage
+  useEffect(() => {
+    if (!previewMatch && !showBroadcasterModal && !highlightModal.isOpen && !youtubeModal.isOpen) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    };
+  }, [previewMatch, showBroadcasterModal, highlightModal.isOpen, youtubeModal.isOpen]);
+
+  // Synchroniser la liste des matches avec les props
   useEffect(() => {
     if (Array.isArray(matches) && matches.length > 0) {
       setLocalMatches(matches);
-      if (!selectedMatchId) {
+      if (!selectedMatchId || !matches.some((m) => m._id === selectedMatchId)) {
         setSelectedMatchId(matches[0]._id);
       }
     }
   }, [matches]);
 
-  // Matchs filtrés
   const safeMatches = Array.isArray(localMatches) ? localMatches : [];
   const filteredMatches = safeMatches.filter((m) => {
     if (!searchQuery) return true;
@@ -85,14 +111,13 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     return opp.includes(q) || tour.includes(q) || g.includes(q);
   });
 
-  // Match actuellement sélectionné
   const currentMatch =
     safeMatches.find((m) => m?._id === selectedMatchId) ||
     filteredMatches[0] ||
     safeMatches[0] ||
     null;
 
-  // Lancer l'analyse automatique et la création des 2 à 3 highlights
+  // Lancer la génération automatique de l'analyse et des 2 à 3 highlights
   const handleRunAnalysis = async (matchId) => {
     if (!matchId) return;
     try {
@@ -102,10 +127,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         setLocalMatches((prev) =>
           prev.map((m) => (m._id === matchId ? res.data.match : m))
         );
-        showToast?.('2 à 3 highlights authentiques générés avec succès', 'success');
-        if (onRefreshMatches) {
-          onRefreshMatches();
-        }
+        showToast?.('2 à 3 highlights créés avec les données réelles du match', 'success');
+        onRefreshMatches?.();
       }
     } catch (err) {
       console.error('Erreur analyse match :', err);
@@ -115,7 +138,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   };
 
-  // Auto-génération silencieuse si le match sélectionné n'a aucun highlight
+  // Générer automatiquement si le match terminé sélectionné n'a pas encore de highlights
   useEffect(() => {
     if (!currentMatch?._id) return;
     const matchId = currentMatch._id;
@@ -127,7 +150,27 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   }, [selectedMatchId, currentMatch?._id]);
 
-  // Ouvrir formulaire de création manuelle
+  // Terminer le vote MVP (Joueurs + Visionnages) et afficher le MVP final
+  const handleCloseMvpVote = async (matchId) => {
+    if (!matchId) return;
+    try {
+      setClosingMvpVoteId(matchId);
+      const res = await API.post(`/matches/${matchId}/mvp-vote/close`);
+      if (res.data?.success && res.data?.match) {
+        setLocalMatches((prev) =>
+          prev.map((m) => (m._id === matchId ? res.data.match : m))
+        );
+        showToast?.(res.data.message || 'Vote MVP clôturé et MVP officiel affiché', 'success');
+        onRefreshMatches?.();
+      }
+    } catch (err) {
+      console.error('Erreur clôture vote MVP :', err);
+      showToast?.(err.response?.data?.message || 'Erreur lors de la clôture du vote MVP', 'error');
+    } finally {
+      setClosingMvpVoteId(null);
+    }
+  };
+
   const handleOpenCreateHighlight = () => {
     if (!currentMatch) return;
     const currentCount = currentMatch?.analysis?.highlights?.length || 0;
@@ -153,7 +196,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     });
   };
 
-  // Ouvrir formulaire d'édition
   const handleOpenEditHighlight = (hl) => {
     setHighlightModal({
       isOpen: true,
@@ -171,7 +213,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     });
   };
 
-  // Sauvegarder (Créer ou Modifier)
   const handleSaveHighlight = async (e) => {
     e.preventDefault();
     if (!currentMatch) return;
@@ -194,12 +235,9 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         category: highlightModal.category
       };
 
-      let res;
-      if (highlightModal.isEditing) {
-        res = await API.put(`/matches/${currentMatch._id}/highlights/${highlightModal.highlightId}`, payload);
-      } else {
-        res = await API.post(`/matches/${currentMatch._id}/highlights`, payload);
-      }
+      const res = highlightModal.isEditing
+        ? await API.put(`/matches/${currentMatch._id}/highlights/${highlightModal.highlightId}`, payload)
+        : await API.post(`/matches/${currentMatch._id}/highlights`, payload);
 
       if (res.data?.success && res.data?.match) {
         setLocalMatches((prev) =>
@@ -207,9 +245,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         );
         showToast?.(highlightModal.isEditing ? 'Highlight modifié avec succès' : 'Nouveau highlight créé avec succès', 'success');
         setHighlightModal((prev) => ({ ...prev, isOpen: false }));
-        if (onRefreshMatches) {
-          onRefreshMatches();
-        }
+        onRefreshMatches?.();
       }
     } catch (err) {
       console.error('Erreur enregistrement highlight :', err);
@@ -217,7 +253,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   };
 
-  // Supprimer un highlight
   const handleDeleteHighlight = (highlightId, title) => {
     if (!currentMatch) return;
 
@@ -229,9 +264,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             prev.map((m) => (m._id === currentMatch._id ? res.data.match : m))
           );
           showToast?.('Highlight supprimé avec succès', 'success');
-          if (onRefreshMatches) {
-            onRefreshMatches();
-          }
+          onRefreshMatches?.();
         }
       } catch (err) {
         console.error('Erreur suppression highlight :', err);
@@ -248,14 +281,11 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         type: 'danger',
         onConfirm: executeDelete
       });
-    } else {
-      if (window.confirm(`Supprimer le highlight « ${title} » ?`)) {
-        executeDelete();
-      }
+    } else if (window.confirm(`Supprimer le highlight « ${title} » ?`)) {
+      executeDelete();
     }
   };
 
-  // Upload vidéo extrait
   const handleUploadClip = async (file) => {
     if (!file) return;
     try {
@@ -276,7 +306,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   };
 
-  // Publier un highlight
   const handlePublishHighlight = async (highlight, options = {}) => {
     if (!currentMatch) return;
     try {
@@ -309,10 +338,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         showToast?.(msg, 'success');
         window.dispatchEvent(new Event('dwt_videos_updated'));
         window.dispatchEvent(new Event('dwt_news_updated'));
-
-        if (onRefreshMatches) {
-          onRefreshMatches();
-        }
+        onRefreshMatches?.();
       }
     } catch (err) {
       console.error('Erreur publication highlight :', err);
@@ -324,22 +350,42 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
   const highlightsList = Array.isArray(currentMatch?.analysis?.highlights) ? currentMatch.analysis.highlights : [];
   const playerStatsList = Array.isArray(currentMatch?.analysis?.playerStats) ? currentMatch.analysis.playerStats : [];
+  const dwtMatchPlayers = playerStatsList.filter((p) => p.team === 'DWT').map((p) => p.gamertag);
+  const matchPlayedBy =
+    dwtMatchPlayers.length > 0
+      ? dwtMatchPlayers
+      : (Array.isArray(currentMatch?.confirmedPlayers) ? currentMatch.confirmedPlayers : []);
+
   const matchDateFormatted = currentMatch?.matchDate
-    ? new Date(currentMatch.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+    ? new Date(currentMatch.matchDate).toLocaleString('fr-FR', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
     : 'Date à définir';
 
+  const isMvpVoteClosed = currentMatch?.mvpVoting?.status === 'closed';
+  const mvpVotes = Array.isArray(currentMatch?.mvpVoting?.votes) ? currentMatch.mvpVoting.votes : [];
+  const playerVotesCount = mvpVotes.filter((v) => v.voterType === 'player').length;
+  const viewerVotesCount = mvpVotes.filter((v) => v.voterType !== 'player').length;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* Modale Visionnage Public */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Modale Visionnage Public (avec Vote MVP Joueurs & Visionnages) */}
       {previewMatch && (
         <LiveMatchModal
           match={previewMatch}
           isOpen={Boolean(previewMatch)}
-          onClose={() => setPreviewMatch(null)}
+          onClose={() => {
+            setPreviewMatch(null);
+            onRefreshMatches?.();
+          }}
         />
       )}
 
-      {/* Modale Studio Diffusion Directe */}
+      {/* Modale Studio Diffusion Directe (Enregistrement Auto du Match Live) */}
       {showBroadcasterModal && currentMatch && (
         <NativeBroadcasterModal
           match={currentMatch}
@@ -363,7 +409,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 99999,
-            padding: '16px'
+            padding: '16px',
+            overflowY: 'auto'
           }}
           onClick={() => setHighlightModal((prev) => ({ ...prev, isOpen: false }))}
         >
@@ -372,6 +419,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             style={{
               maxWidth: '620px',
               width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
               background: '#0a0e17',
               border: '1px solid rgba(230, 0, 0, 0.4)',
               borderRadius: '12px',
@@ -414,15 +463,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                   value={highlightModal.title}
                   onChange={(e) => setHighlightModal({ ...highlightModal, title: e.target.value })}
                   placeholder="Ex: Parade décisive à la 89e minute face à l'adversaire"
-                  style={{
-                    width: '100%',
-                    background: '#05070d',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '8px',
-                    padding: '10px 12px',
-                    color: '#fff',
-                    fontSize: '12px'
-                  }}
+                  style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                 />
               </div>
 
@@ -436,15 +477,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     value={highlightModal.player}
                     onChange={(e) => setHighlightModal({ ...highlightModal, player: e.target.value })}
                     placeholder="Ex: CYRSO"
-                    style={{
-                      width: '100%',
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                 </div>
                 <div>
@@ -456,15 +489,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     value={highlightModal.clipTimestamp}
                     onChange={(e) => setHighlightModal({ ...highlightModal, clipTimestamp: e.target.value })}
                     placeholder="Ex: 89e minute - 18:40"
-                    style={{
-                      width: '100%',
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                 </div>
               </div>
@@ -478,16 +503,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     type="text"
                     value={highlightModal.category}
                     onChange={(e) => setHighlightModal({ ...highlightModal, category: e.target.value })}
-                    placeholder="Ex: Arrêt Décisif, But, Clutch..."
-                    style={{
-                      width: '100%',
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    placeholder="Ex: Arrêt Décisif, But, Clutch"
+                    style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                 </div>
                 <div>
@@ -499,15 +516,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     value={highlightModal.duration}
                     onChange={(e) => setHighlightModal({ ...highlightModal, duration: e.target.value })}
                     placeholder="00:45"
-                    style={{
-                      width: '100%',
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                 </div>
                 <div>
@@ -520,22 +529,14 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     max="100"
                     value={highlightModal.impactScore}
                     onChange={(e) => setHighlightModal({ ...highlightModal, impactScore: e.target.value })}
-                    style={{
-                      width: '100%',
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                 </div>
               </div>
 
               <div>
                 <label style={{ display: 'block', fontSize: '11px', color: '#94a3b8', fontWeight: '800', marginBottom: '6px' }}>
-                  SOURCE VIDÉO (LIEN OU TÉLÉVERSEMENT FICHIER)
+                  SOURCE VIDÉO (LIEN OU FICHIER ENREGISTRÉ)
                 </label>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
@@ -543,15 +544,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     value={highlightModal.videoUrl}
                     onChange={(e) => setHighlightModal({ ...highlightModal, videoUrl: e.target.value })}
                     placeholder="URL vidéo ou téléversez un extrait local"
-                    style={{
-                      flex: 1,
-                      background: '#05070d',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '8px',
-                      padding: '10px 12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
+                    style={{ flex: 1, background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
                   />
                   <input
                     ref={clipFileInputRef}
@@ -559,9 +552,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     accept="video/*"
                     style={{ display: 'none' }}
                     onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        handleUploadClip(e.target.files[0]);
-                      }
+                      if (e.target.files?.[0]) handleUploadClip(e.target.files[0]);
                     }}
                   />
                   <button
@@ -586,16 +577,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                   value={highlightModal.description}
                   onChange={(e) => setHighlightModal({ ...highlightModal, description: e.target.value })}
                   placeholder="Décrivez l'action en quelques mots clairs..."
-                  style={{
-                    width: '100%',
-                    background: '#05070d',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '8px',
-                    padding: '10px 12px',
-                    color: '#fff',
-                    fontSize: '12px',
-                    resize: 'vertical'
-                  }}
+                  style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px', resize: 'vertical' }}
                 />
               </div>
 
@@ -634,7 +616,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 99999,
-            padding: '16px'
+            padding: '16px',
+            overflowY: 'auto'
           }}
           onClick={() => setYoutubeModal({ isOpen: false, highlight: null, youtubeUrl: '' })}
         >
@@ -643,6 +626,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             style={{
               maxWidth: '540px',
               width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
               background: '#0a0e17',
               border: '1px solid rgba(230, 0, 0, 0.4)',
               borderRadius: '12px',
@@ -665,7 +650,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             </div>
 
             <p style={{ fontSize: '12px', color: '#cbd5e1', lineHeight: 1.5, marginBottom: '16px' }}>
-              Le highlight <strong>« {youtubeModal.highlight?.title} »</strong> sera lié à la chaîne YouTube officielle de la structure.
+              Le highlight <strong>« {youtubeModal.highlight?.title} »</strong> sera lié et publié sur la chaîne YouTube officielle.
             </p>
 
             <div style={{ marginBottom: '16px' }}>
@@ -677,15 +662,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                 value={youtubeModal.youtubeUrl}
                 onChange={(e) => setYoutubeModal((prev) => ({ ...prev, youtubeUrl: e.target.value }))}
                 placeholder="https://www.youtube.com/watch?v=..."
-                style={{
-                  width: '100%',
-                  background: '#05070d',
-                  border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: '8px',
-                  padding: '10px 12px',
-                  color: '#fff',
-                  fontSize: '12px'
-                }}
+                style={{ width: '100%', background: '#05070d', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 12px', color: '#fff', fontSize: '12px' }}
               />
             </div>
 
@@ -697,7 +674,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#ff4d4d', fontWeight: '700', textDecoration: 'none' }}
               >
                 <ExternalLink size={13} />
-                <span>Ouvrir l'outil de mise en ligne YouTube Studio</span>
+                <span>Ouvrir YouTube Studio (Upload)</span>
               </a>
               <a
                 href={SOCIAL_LINKS.youtube}
@@ -737,202 +714,231 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         </div>
       )}
 
-      {/* SÉLECTEUR DE MATCH CLAIR ET INTUITIF */}
-      <div className="dash-card" style={{ padding: '20px 24px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '16px' }}>
-          <div>
-            <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '18px', fontWeight: '900', color: '#fff', letterSpacing: '0.04em' }}>
-              CENTRE D'ANALYSE & HIGHLIGHTS
-            </div>
-            <div style={{ color: '#94a3b8', fontSize: '12px', marginTop: '3px' }}>
-              Sélectionnez un match pour consulter ses 2 à 3 meilleurs moments, les publier sur le site ou les synchroniser avec YouTube.
+      {/* BARRE COMPACTE : SÉLECTION DU MATCH & ENREGISTREMENT DIRECT */}
+      <div className="dash-card" style={{ padding: '16px 20px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 320px', flexWrap: 'wrap' }}>
+            <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '15px', fontWeight: '900', color: '#fff' }}>
+              ESPACE HIGHLIGHTS & ANALYSE
+            </span>
+
+            <select
+              value={currentMatch?._id || ''}
+              onChange={(e) => {
+                setSelectedMatchId(e.target.value);
+                setActiveVideoHighlightId(null);
+              }}
+              style={{
+                flex: '1 1 260px',
+                background: '#0d101a',
+                border: '1px solid rgba(230, 0, 0, 0.45)',
+                borderRadius: '8px',
+                padding: '8px 12px',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: '700',
+                cursor: 'pointer'
+              }}
+            >
+              {(filteredMatches.length > 0 ? filteredMatches : safeMatches).map((m) => {
+                const hCount = Array.isArray(m.analysis?.highlights) ? m.analysis.highlights.length : 0;
+                return (
+                  <option key={m._id} value={m._id}>
+                    DWT vs {m.opponent} • {m.game} ({m.scoreDWT || 0} - {m.scoreOpponent || 0}) • {hCount}/3 highlights
+                  </option>
+                );
+              })}
+            </select>
+
+            <div style={{ position: 'relative', width: '160px' }}>
+              <Search size={13} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+              <input
+                type="text"
+                placeholder="Rechercher..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{ width: '100%', background: '#0d101a', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '7px 8px 7px 28px', color: '#fff', fontSize: '11px' }}
+              />
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {currentMatch && (
-              <button
-                type="button"
-                className="btn-rejoindre"
-                onClick={() => handleRunAnalysis(currentMatch._id)}
-                disabled={analyzingMatchId === currentMatch._id}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 18px', fontSize: '12px', cursor: 'pointer' }}
-              >
-                <Sparkles size={15} />
-                <span>{analyzingMatchId === currentMatch._id ? 'Analyse en cours...' : 'Régénérer les Highlights'}</span>
-              </button>
-            )}
+              <>
+                <button
+                  type="button"
+                  className="btn-secondaire"
+                  onClick={() => setShowBroadcasterModal(true)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer', background: 'rgba(230,0,0,0.12)', borderColor: '#e60000' }}
+                  title="Lancer le direct et enregistrer automatiquement le match"
+                >
+                  <Radio size={13} color="#ff4d4d" />
+                  <span>Direct & Record</span>
+                </button>
 
-            <button
-              type="button"
-              className="btn-secondaire"
-              onClick={handleOpenCreateHighlight}
-              disabled={!currentMatch || highlightsList.length >= 3}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 16px', fontSize: '12px', cursor: 'pointer' }}
-              title={highlightsList.length >= 3 ? 'Maximum de 3 highlights déjà atteint' : 'Ajouter un extrait personnalisé'}
-            >
-              <Plus size={15} />
-              <span>Créer un Highlight ({highlightsList.length}/3)</span>
-            </button>
+                <button
+                  type="button"
+                  className="btn-secondaire"
+                  onClick={() => setPreviewMatch(currentMatch)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer' }}
+                  title="Ouvrir le visionnage public avec vote MVP"
+                >
+                  <Eye size={13} color="#38bdf8" />
+                  <span>Visionnage & Vote</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-rejoindre"
+                  onClick={() => handleRunAnalysis(currentMatch._id)}
+                  disabled={analyzingMatchId === currentMatch._id}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '11px', cursor: 'pointer' }}
+                >
+                  <Sparkles size={13} />
+                  <span>{analyzingMatchId === currentMatch._id ? 'Création...' : 'Régénérer Highlights'}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Barre de sélection directe du match */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', background: '#070910', padding: '12px 16px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.06)' }}>
-          <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Choisir le match :
-          </span>
-
-          <select
-            value={currentMatch?._id || ''}
-            onChange={(e) => setSelectedMatchId(e.target.value)}
+        {/* INFORMATIONS COMPLÈTES DU MATCH : DATE, ENREGISTREMENT, JOUEURS, VOTE MVP */}
+        {currentMatch && (
+          <div
             style={{
-              flex: '1 1 280px',
-              background: '#0d101a',
-              border: '1px solid rgba(230, 0, 0, 0.4)',
-              borderRadius: '8px',
-              padding: '10px 14px',
-              color: '#ffffff',
-              fontSize: '13px',
-              fontWeight: '700',
-              cursor: 'pointer'
+              marginTop: '14px',
+              paddingTop: '14px',
+              borderTop: '1px solid rgba(255,255,255,0.06)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: '12px',
+              alignItems: 'center'
             }}
           >
-            {safeMatches.map((m) => {
-              const hCount = Array.isArray(m.analysis?.highlights) ? m.analysis.highlights.length : 0;
-              return (
-                <option key={m._id} value={m._id}>
-                  DWT vs {m.opponent} • {m.game} ({m.scoreDWT || 0} - {m.scoreOpponent || 0}) • {hCount} highlight{hCount > 1 ? 's' : ''}
-                </option>
-              );
-            })}
-          </select>
-
-          <div style={{ position: 'relative', flex: '0 1 200px' }}>
-            <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
-            <input
-              type="text"
-              placeholder="Filtrer..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                background: '#0d101a',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '8px',
-                padding: '8px 10px 8px 30px',
-                color: '#fff',
-                fontSize: '11px'
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* FICHE RÉCAPITULATIVE DU MATCH ACTIF */}
-      {currentMatch && (
-        <div
-          className="dash-card"
-          style={{
-            background: 'linear-gradient(135deg, #0e1320 0%, #070910 100%)',
-            border: '1px solid rgba(230, 0, 0, 0.3)',
-            borderRadius: '12px',
-            padding: '20px 24px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+            {/* Score + Date */}
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '800', textTransform: 'uppercase', background: 'rgba(56, 189, 248, 0.1)', padding: '2px 8px', borderRadius: '4px' }}>
-                  {currentMatch.game}
-                </span>
-                <span style={{ color: '#64748b' }}>•</span>
-                <span style={{ fontSize: '12px', color: '#cbd5e1' }}>
-                  {currentMatch.tournamentName || 'Tournoi Officiel'}
-                </span>
-                <span style={{ color: '#64748b' }}>•</span>
-                <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                  {matchDateFormatted}
-                </span>
+              <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff' }}>
+                DWT <span style={{ color: '#e60000' }}>{currentMatch.scoreDWT || 0}</span> : <span style={{ color: '#38bdf8' }}>{currentMatch.scoreOpponent || 0}</span> {currentMatch.opponent}
               </div>
-
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '14px', flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontFamily: '"Orbitron", sans-serif', fontSize: '22px', fontWeight: '900', color: '#fff' }}>
-                  DARK WOLF TEAM <span style={{ color: '#e60000' }}>{currentMatch.scoreDWT || 0}</span> : <span style={{ color: '#38bdf8' }}>{currentMatch.scoreOpponent || 0}</span> {currentMatch.opponent}
-                </h2>
-                <span
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: '800',
-                    padding: '2px 8px',
-                    borderRadius: '4px',
-                    textTransform: 'uppercase',
-                    background: currentMatch.status === 'live' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.2)',
-                    color: currentMatch.status === 'live' ? '#ff4d4d' : '#22c55e'
-                  }}
-                >
-                  {currentMatch.status === 'live' ? 'En Direct' : 'Match Terminé'}
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
+                <Calendar size={12} color="#38bdf8" />
+                <span>{matchDateFormatted}</span>
+                <span>•</span>
+                <span style={{ color: '#cbd5e1', fontWeight: '700' }}>{currentMatch.game}</span>
               </div>
-
-              {currentMatch.mvp && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '8px', background: 'rgba(250, 204, 21, 0.1)', border: '1px solid rgba(250, 204, 21, 0.3)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', color: '#facc15', fontWeight: '800' }}>
-                  <Trophy size={13} color="#facc15" />
-                  <span>Joueur MVP : {currentMatch.mvp}</span>
+              {(currentMatch.vodUrl || currentMatch.isRecorded) && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#22c55e', fontWeight: '800', marginTop: '4px' }}>
+                  <CheckCircle2 size={11} />
+                  <span>Match enregistré sur le serveur</span>
                 </div>
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn-secondaire"
-                onClick={() => setPreviewMatch(currentMatch)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 16px', fontSize: '12px', cursor: 'pointer' }}
-              >
-                <Eye size={14} color="#38bdf8" />
-                <span>Visionnage Public</span>
-              </button>
+            {/* Joueurs qui ont joué le match */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase', marginBottom: '5px' }}>
+                <Users size={12} color="#38bdf8" />
+                <span>Joueurs ayant disputé le match :</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                {matchPlayedBy.length > 0 ? (
+                  matchPlayedBy.map((playerTag, i) => (
+                    <span
+                      key={i}
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: '700',
+                        color: '#fff',
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        padding: '2px 8px',
+                        borderRadius: '4px'
+                      }}
+                    >
+                      {playerTag}
+                    </span>
+                  ))
+                ) : (
+                  <span style={{ fontSize: '11px', color: '#64748b' }}>Liste en cours de synchronisation</span>
+                )}
+              </div>
+            </div>
 
-              <button
-                type="button"
-                className="btn-secondaire"
-                onClick={() => setShowBroadcasterModal(true)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 16px', fontSize: '12px', cursor: 'pointer', background: 'rgba(230,0,0,0.1)', borderColor: '#e60000' }}
-              >
-                <Radio size={14} color="#ff4d4d" />
-                <span>Studio Direct</span>
-              </button>
+            {/* Statut MVP (Affiché après fin du vote Joueurs & Visionnages) */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: '#070910', padding: '10px 12px', borderRadius: '8px', border: isMvpVoteClosed ? '1px solid rgba(250,204,21,0.35)' : '1px solid rgba(56,189,248,0.3)' }}>
+              {isMvpVoteClosed ? (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#facc15', fontWeight: '800' }}>
+                    <Trophy size={12} color="#facc15" />
+                    <span>MVP OFFICIEL DU MATCH</span>
+                  </div>
+                  <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '14px', fontWeight: '900', color: '#fff', marginTop: '2px' }}>
+                    {currentMatch.mvp || matchPlayedBy[0] || 'Non défini'}
+                  </div>
+                  <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                    Vote terminé ({mvpVotes.length} vote{mvpVotes.length > 1 ? 's' : ''})
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>
+                      <Award size={12} color="#38bdf8" />
+                      <span>VOTE MVP EN COURS</span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '2px' }}>
+                      {playerVotesCount} joueur{playerVotesCount > 1 ? 's' : ''} • {viewerVotesCount} visionnage{viewerVotesCount > 1 ? 's' : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-rejoindre"
+                    onClick={() => handleCloseMvpVote(currentMatch._id)}
+                    disabled={closingMvpVoteId === currentMatch._id}
+                    style={{ padding: '6px 10px', fontSize: '10px', fontWeight: '800', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                    title="Terminer le vote des joueurs et visionnages pour afficher le MVP"
+                  >
+                    {closingMvpVoteId === currentMatch._id ? 'Clôture...' : 'Clôturer Vote & Afficher MVP'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* LISTE DES HIGHLIGHTS DU MATCH (2 À 3 MAXIMUM) */}
-      <div className="dash-card" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px', flexWrap: 'wrap', gap: '10px' }}>
+      {/* LISTE DES HIGHLIGHTS CRÉÉS (IMMÉDIATEMENT VISIBLE SANS SCROLLER) */}
+      <div className="dash-card" style={{ padding: '20px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <span className="dash-card-title">
-              HIGHLIGHTS DU MATCH ({highlightsList.length} / 3 MAXIMUM)
+              HIGHLIGHTS CRÉÉS POUR CE MATCH ({highlightsList.length} / 3)
             </span>
             <div style={{ color: '#94a3b8', fontSize: '12px', marginTop: '2px' }}>
-              Moments clés réels générés selon les règles et scores authentiques de la rencontre.
+              Choisissez un highlight créé puis sélectionnez où le publier (Vidéos du site, Article News ou YouTube).
             </div>
           </div>
 
-          <span style={{ fontSize: '11px', color: '#e60000', fontWeight: '800', background: 'rgba(230,0,0,0.15)', padding: '5px 12px', borderRadius: '6px' }}>
-            {highlightsList.length}/3 Highlights Actifs
-          </span>
+          <button
+            type="button"
+            className="btn-secondaire"
+            onClick={handleOpenCreateHighlight}
+            disabled={!currentMatch || highlightsList.length >= 3}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 14px', fontSize: '11px', cursor: 'pointer' }}
+          >
+            <Plus size={14} />
+            <span>Ajouter Manuellement ({highlightsList.length}/3)</span>
+          </button>
         </div>
 
         {highlightsList.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px 20px', background: 'rgba(0,0,0,0.3)', borderRadius: '10px' }}>
-            <Film size={40} color="#64748b" style={{ margin: '0 auto 12px' }} />
-            <div style={{ fontSize: '15px', fontWeight: '800', color: '#fff', marginBottom: '6px' }}>
-              Aucun highlight pour ce match pour le moment
+          <div style={{ textAlign: 'center', padding: '36px 20px', background: 'rgba(0,0,0,0.3)', borderRadius: '10px' }}>
+            <Film size={36} color="#64748b" style={{ margin: '0 auto 10px' }} />
+            <div style={{ fontSize: '14px', fontWeight: '800', color: '#fff', marginBottom: '6px' }}>
+              Aucun highlight encore généré pour ce match
             </div>
-            <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '460px', margin: '0 auto 18px', lineHeight: 1.5 }}>
-              Cliquez ci-dessous pour calculer automatiquement les 2 à 3 actions décisives basées sur le score et le jeu de la rencontre.
+            <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '460px', margin: '0 auto 16px' }}>
+              À la fin du match live ou en un clic ci-dessous, le système génère automatiquement les 2 à 3 meilleurs moments du match.
             </p>
             {currentMatch && (
               <button
@@ -940,17 +946,21 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                 className="btn-rejoindre"
                 onClick={() => handleRunAnalysis(currentMatch._id)}
                 disabled={analyzingMatchId === currentMatch._id}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '10px 22px', fontSize: '12px', cursor: 'pointer' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 20px', fontSize: '12px', cursor: 'pointer' }}
               >
-                <Sparkles size={16} />
-                <span>{analyzingMatchId === currentMatch._id ? 'Calcul en cours...' : 'Générer Automatiquement (2-3 Highlights)'}</span>
+                <Sparkles size={15} />
+                <span>{analyzingMatchId === currentMatch._id ? 'Génération...' : 'Créer les 2 à 3 Highlights'}</span>
               </button>
             )}
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '16px' }}>
             {highlightsList.map((hl, index) => {
               const isPublishing = publishingHighlightId === hl.highlightId;
+              const isPlayingPreview = activeVideoHighlightId === hl.highlightId;
+              const videoSrc = hl.videoUrl || currentMatch?.vodUrl || currentMatch?.streamUrl || '';
+              const nativeVideo = isNativeMediaUrl(videoSrc);
+              const embedSrc = !nativeVideo ? getCleanEmbedUrl(videoSrc) : '';
 
               return (
                 <div
@@ -959,28 +969,18 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     background: '#090d16',
                     border: '1px solid rgba(255, 255, 255, 0.1)',
                     borderRadius: '12px',
-                    padding: '18px',
+                    padding: '16px',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
-                    gap: '14px',
-                    boxShadow: '0 8px 24px rgba(0,0,0,0.6)'
+                    gap: '12px',
+                    boxShadow: '0 8px 20px rgba(0,0,0,0.5)'
                   }}
                 >
-                  {/* Haut de la carte : Numéro, Catégorie, Durée */}
                   <div>
+                    {/* En-tête Highlight */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                      <span
-                        style={{
-                          background: '#e60000',
-                          color: '#fff',
-                          fontSize: '10px',
-                          fontWeight: '900',
-                          padding: '3px 8px',
-                          borderRadius: '4px',
-                          fontFamily: '"Orbitron", sans-serif'
-                        }}
-                      >
+                      <span style={{ background: '#e60000', color: '#fff', fontSize: '10px', fontWeight: '900', padding: '3px 8px', borderRadius: '4px', fontFamily: '"Orbitron", sans-serif' }}>
                         HIGHLIGHT #{index + 1}
                       </span>
 
@@ -994,13 +994,38 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                       </div>
                     </div>
 
+                    {/* Aperçu vidéo intégré si demandé */}
+                    {isPlayingPreview && videoSrc && (
+                      <div style={{ marginBottom: '10px', borderRadius: '8px', overflow: 'hidden', background: '#000', border: '1px solid rgba(255,255,255,0.12)' }}>
+                        {nativeVideo ? (
+                          <video
+                            src={embedSrc || videoSrc}
+                            controls
+                            autoPlay
+                            style={{ width: '100%', maxHeight: '190px', display: 'block' }}
+                          />
+                        ) : embedSrc && embedSrc.includes('youtube') ? (
+                          <iframe
+                            src={embedSrc}
+                            title={hl.title}
+                            style={{ width: '100%', height: '180px', border: 'none' }}
+                            allowFullScreen
+                          />
+                        ) : (
+                          <div style={{ padding: '14px', fontSize: '11px', color: '#94a3b8', textAlign: 'center' }}>
+                            Source externe : <a href={videoSrc} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>Ouvrir la vidéo</a>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Titre */}
-                    <div style={{ fontSize: '14px', fontWeight: '800', color: '#fff', marginBottom: '8px', lineHeight: 1.4 }}>
+                    <div style={{ fontSize: '14px', fontWeight: '800', color: '#fff', marginBottom: '6px', lineHeight: 1.4 }}>
                       {hl.title}
                     </div>
 
-                    {/* Joueur et Horodatage */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: '#38bdf8', fontWeight: '700', marginBottom: '10px' }}>
+                    {/* Joueur & Horodatage */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: '#38bdf8', fontWeight: '700', marginBottom: '8px' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <User size={12} />
                         {hl.player || 'Joueur DWT'}
@@ -1017,6 +1042,30 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                       {hl.description}
                     </p>
 
+                    {videoSrc && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideoHighlightId(isPlayingPreview ? null : hl.highlightId)}
+                        style={{
+                          marginTop: '10px',
+                          background: 'rgba(56,189,248,0.1)',
+                          border: '1px solid rgba(56,189,248,0.3)',
+                          color: '#38bdf8',
+                          fontSize: '11px',
+                          fontWeight: '700',
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                      >
+                        <Play size={11} />
+                        <span>{isPlayingPreview ? 'Masquer la vidéo' : 'Lire l\'extrait du match'}</span>
+                      </button>
+                    )}
+
                     {/* Statuts de publication */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '10px' }}>
                       <span
@@ -1026,13 +1075,11 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                           padding: '2px 6px',
                           borderRadius: '4px',
                           background: hl.isPublishedToVideos ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255,255,255,0.05)',
-                          color: hl.isPublishedToVideos ? '#22c55e' : '#64748b',
-                          border: hl.isPublishedToVideos ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid transparent'
+                          color: hl.isPublishedToVideos ? '#22c55e' : '#64748b'
                         }}
                       >
-                        {hl.isPublishedToVideos ? 'VIDÉO PUBLIÉE' : 'NON PUBLIÉ VIDÉO'}
+                        {hl.isPublishedToVideos ? 'PUBLIÉ VIDÉOS' : 'NON PUBLIÉ VIDÉO'}
                       </span>
-
                       <span
                         style={{
                           fontSize: '9px',
@@ -1040,13 +1087,11 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                           padding: '2px 6px',
                           borderRadius: '4px',
                           background: hl.isPublishedToNews ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.05)',
-                          color: hl.isPublishedToNews ? '#38bdf8' : '#64748b',
-                          border: hl.isPublishedToNews ? '1px solid rgba(56, 189, 248, 0.4)' : '1px solid transparent'
+                          color: hl.isPublishedToNews ? '#38bdf8' : '#64748b'
                         }}
                       >
-                        {hl.isPublishedToNews ? 'ARTICLE NEWS CRÉÉ' : 'AUCUN ARTICLE'}
+                        {hl.isPublishedToNews ? 'ARTICLE CRÉÉ' : 'AUCUN ARTICLE'}
                       </span>
-
                       <span
                         style={{
                           fontSize: '9px',
@@ -1054,8 +1099,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                           padding: '2px 6px',
                           borderRadius: '4px',
                           background: hl.isPublishedToYoutube ? 'rgba(239, 68, 68, 0.2)' : 'rgba(255,255,255,0.05)',
-                          color: hl.isPublishedToYoutube ? '#ff4d4d' : '#64748b',
-                          border: hl.isPublishedToYoutube ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid transparent'
+                          color: hl.isPublishedToYoutube ? '#ff4d4d' : '#64748b'
                         }}
                       >
                         {hl.isPublishedToYoutube ? 'YOUTUBE LIÉ' : 'NON LIÉ YOUTUBE'}
@@ -1063,9 +1107,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     </div>
                   </div>
 
-                  {/* Actions de publication et gestion */}
+                  {/* Choix des canaux de publication par l'admin */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
-                    {/* Boutons Vidéo & Article */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                       <button
                         type="button"
@@ -1073,7 +1116,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                         onClick={() => handlePublishHighlight(hl, { publishToVideos: true })}
                         disabled={isPublishing}
                         style={{ padding: '7px 8px', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer' }}
-                        title="Publier cet extrait dans la galerie Vidéos du site"
                       >
                         <Video size={13} color="#22c55e" />
                         <span>{hl.isPublishedToVideos ? 'Republier Vidéo' : 'Publier Vidéo'}</span>
@@ -1085,14 +1127,12 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                         onClick={() => handlePublishHighlight(hl, { publishToNews: true })}
                         disabled={isPublishing}
                         style={{ padding: '7px 8px', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer' }}
-                        title="Générer un article de match dans l'espace Actualités"
                       >
                         <FileText size={13} color="#38bdf8" />
                         <span>{hl.isPublishedToNews ? 'Régénérer Article' : 'Générer Article'}</span>
                       </button>
                     </div>
 
-                    {/* Boutons YouTube & Tout Publier */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '6px' }}>
                       <button
                         type="button"
@@ -1100,7 +1140,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                         onClick={() => setYoutubeModal({ isOpen: true, highlight: hl, youtubeUrl: hl.youtubeUrl || 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ' })}
                         disabled={isPublishing}
                         style={{ padding: '7px 8px', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer' }}
-                        title="Lier à la chaîne YouTube officielle"
                       >
                         <Film size={13} color="#ff4d4d" />
                         <span>Lier YouTube</span>
@@ -1112,14 +1151,12 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                         onClick={() => handlePublishHighlight(hl, { publishToVideos: true, publishToNews: true, publishToYoutube: true })}
                         disabled={isPublishing}
                         style={{ padding: '7px 8px', fontSize: '11px', fontWeight: '800', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer' }}
-                        title="Publier sur Vidéos, Actualités et lier à YouTube d'un seul clic"
                       >
                         <Sparkles size={13} />
-                        <span>Tout Publier (1 Clic)</span>
+                        <span>Tout Publier</span>
                       </button>
                     </div>
 
-                    {/* Modifier / Supprimer */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
                       <button
                         type="button"
@@ -1147,18 +1184,13 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         )}
       </div>
 
-      {/* STATISTIQUES TACTIQUES DES JOUEURS (SIMPLIFIÉES ET LISIBLES) */}
+      {/* STATISTIQUES DES JOUEURS DU MATCH */}
       {playerStatsList.length > 0 && currentMatch && (
-        <div className="dash-card" style={{ padding: '24px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-            <div>
-              <span className="dash-card-title">
-                STATISTIQUES DES JOUEURS ({playerStatsList.length} JOUEURS)
-              </span>
-              <div style={{ color: '#94a3b8', fontSize: '12px', marginTop: '2px' }}>
-                Données individuelles issues de la confrontation {currentMatch.game} face à {currentMatch.opponent}.
-              </div>
-            </div>
+        <div className="dash-card" style={{ padding: '20px' }}>
+          <div style={{ marginBottom: '12px' }}>
+            <span className="dash-card-title">
+              STATISTIQUES DES JOUEURS ({playerStatsList.length} JOUEURS)
+            </span>
           </div>
 
           <div style={{ overflowX: 'auto' }}>
@@ -1181,24 +1213,24 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                       background: p.team === 'DWT' ? 'rgba(230,0,0,0.03)' : 'transparent'
                     }}
                   >
-                    <td style={{ padding: '10px 12px', fontWeight: '800', color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <td style={{ padding: '9px 12px', fontWeight: '800', color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span>{p.gamertag}</span>
-                      {p.mvpBadge && (
+                      {isMvpVoteClosed && p.mvpBadge && (
                         <span style={{ background: '#e60000', color: '#fff', fontSize: '9px', padding: '1px 5px', borderRadius: '3px', fontWeight: '900' }}>
                           MVP
                         </span>
                       )}
                     </td>
-                    <td style={{ padding: '10px 12px', color: p.team === 'DWT' ? '#22c55e' : '#94a3b8', fontWeight: '700' }}>
+                    <td style={{ padding: '9px 12px', color: p.team === 'DWT' ? '#22c55e' : '#94a3b8', fontWeight: '700' }}>
                       {p.team === 'DWT' ? 'Dark Wolf Team' : currentMatch.opponent}
                     </td>
-                    <td style={{ padding: '10px 12px', color: '#38bdf8' }}>
+                    <td style={{ padding: '9px 12px', color: '#38bdf8' }}>
                       {p.agentOrChampion || 'Titulaire'}
                     </td>
-                    <td style={{ padding: '10px 12px', textAlign: 'center', color: '#fff', fontWeight: '700' }}>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#fff', fontWeight: '700' }}>
                       {p.kills || 0} / {p.deaths || 0} / {p.assists || 0}
                     </td>
-                    <td style={{ padding: '10px 12px', textAlign: 'center', color: '#facc15', fontWeight: '800' }}>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#facc15', fontWeight: '800' }}>
                       {p.rating ? `${p.rating}/10` : '-'}
                     </td>
                   </tr>
