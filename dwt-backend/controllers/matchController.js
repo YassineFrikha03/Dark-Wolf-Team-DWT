@@ -241,11 +241,42 @@ const getPresetForGame = (gameName = '') => {
   return GAME_ANALYSIS_PRESETS.default;
 };
 
+// Formater une durée en secondes vers MM:SS
+const formatSecondsToMMSS = (sec = 0) => {
+  const safe = Math.max(0, Math.round(Number(sec) || 0));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+};
+
 // Helper interne réutilisable : générer et sauvegarder l'analyse complète et les 2-3 highlights d'un match
-const buildAndSaveAnalysis = async (match) => {
+const buildAndSaveAnalysis = async (match, options = {}) => {
   const preset = getPresetForGame(match.game);
   const opponentName = match.opponent || 'Adversaire';
   const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
+
+  // Durée réelle du match en secondes (provenant du recordingDuration, de la vidéo ou d'une durée par défaut réaliste de 15 min)
+  const rawDuration = Number(options.recordingDuration || match.recordingDuration || 0);
+  const totalDurationSec = rawDuration > 0 ? Math.max(6, Math.round(rawDuration)) : 900; // 900s = 15:00 par défaut si non mesurée
+  match.recordingDuration = totalDurationSec;
+
+  const requestedCount = Number(options.highlightCount) === 2 ? 2 : 3;
+  const phaseLabels = requestedCount === 2
+    ? ['1ère Période', '2ème Période']
+    : ['Début de match', 'Coeur du match', 'Fin de match'];
+
+  const segments = [];
+  for (let i = 0; i < requestedCount; i++) {
+    const startSec = Math.round((totalDurationSec * i) / requestedCount);
+    const endSec = Math.round((totalDurationSec * (i + 1)) / requestedCount);
+    const segDurationSec = Math.max(1, endSec - startSec);
+    segments.push({
+      startSeconds: startSec,
+      endSeconds: endSec,
+      duration: formatSecondsToMMSS(segDurationSec),
+      clipTimestamp: `${formatSecondsToMMSS(startSec)} -> ${formatSecondsToMMSS(endSec)} (${phaseLabels[i]})`
+    });
+  }
 
   // Récupérer les vrais joueurs DWT associés au jeu ou utiliser confirmedPlayers
   let dwtRosterNames = [];
@@ -563,275 +594,152 @@ const buildAndSaveAnalysis = async (match) => {
       ];
     }
 
-    // Création de 2 à 3 highlights maximum (règle stricte et données authentiques)
-    const baseVideoUrl = match.vodUrl || match.streamUrl || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    // Création de 2 à 3 highlights alignés sur la durée réelle du match (ex: match 15min -> 3 highlights de 5min)
+    const rawBaseVideoUrl = (match.vodUrl || match.streamUrl || '').split('#')[0];
     const baseThumbnail = match.opponentLogo || '/backgrounds/bg-red-moon-pack.png';
+    const isDirectStreamOrFile =
+      rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
-    let highlights = [];
+    const buildSegmentVideoUrl = (seg) => {
+      if (!rawBaseVideoUrl) return '';
+      if (isDirectStreamOrFile) {
+        return `${rawBaseVideoUrl}#t=${seg.startSeconds},${seg.endSeconds}`;
+      }
+      return rawBaseVideoUrl;
+    };
+
+    const matchDateStr = match.matchDate
+      ? new Date(match.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+      : '';
+
+    let highlightTemplates = [];
     if (preset.type === 'football') {
       if (realScoreDWT === 0 && realScoreOpp === 0) {
-        highlights = [
+        highlightTemplates = [
           {
-            highlightId: `hl_${match._id}_1`,
-            title: `Parade décisive à la 89e minute face à ${opponentName} (Clean Sheet)`,
-            description: `Détente acrobatique spectaculaire au ras du poteau face à l'assaut de ${opponentName}, préservant le score de parité 0-0.`,
-            duration: '00:45',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '89e minute - 18:40',
-            player: mvpPlayerName,
+            title: `Temps forts ${segments[0].clipTimestamp} : Ouverture & Clean Sheet vs ${opponentName}`,
+            description: `Entame solide face à ${opponentName} (${realScoreDWT}-${realScoreOpp}${matchDateStr ? ` le ${matchDateStr}` : ''}) avec maîtrise du bloc défensif par ${dwtRosterNames[0]}.`,
+            player: dwtRosterNames[0],
+            impactScore: 95,
+            category: 'Clean Sheet'
+          },
+          {
+            title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Occasions franches et duels clés`,
+            description: `Séquence intense de jeu au milieu de terrain et percussion offensive de ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
+            player: dwtRosterNames[1] || dwtRosterNames[0],
+            impactScore: 93,
+            category: 'Occasion Clé'
+          },
+          {
+            title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Fin de match & Arrêts décisifs`,
+            description: `Dernières minutes sous haute tension préservant le score de parité 0-0 jusqu'au coup de sifflet final.`,
+            player: dwtRosterNames[2] || dwtRosterNames[0],
             impactScore: 97,
-            category: 'Arrêt Décisif',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-          },
-          {
-            highlightId: `hl_${match._id}_2`,
-            title: `Tir brossé sur le poteau de ${mvpPlayerName} après un slalom d'anthologie`,
-            description: `Dribble déroutant éliminant deux défenseurs de ${opponentName} suivi d'une frappe enveloppée à 25 mètres.`,
-            duration: '00:52',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '62e minute - 12:15',
-            player: mvpPlayerName,
-            impactScore: 94,
-            category: 'Occasion Clé',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-          },
-          {
-            highlightId: `hl_${match._id}_3`,
-            title: `Sauvetage in extremis et relance propre sous pressing de ${opponentName}`,
-            description: `Interception défensive sur la ligne de but et relance millimétrée déjouant le pressing haut adverse.`,
-            duration: '00:38',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '41e minute - 08:30',
-            player: dwtRosterNames[1] || mvpPlayerName,
-            impactScore: 91,
-            category: 'Sauvetage Défensif',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+            category: 'Arrêt Décisif'
           }
         ];
       } else {
-        highlights = [
+        highlightTemplates = [
           {
-            highlightId: `hl_${match._id}_1`,
-            title: `But décisif de ${mvpPlayerName} en pleine lucarne face à ${opponentName}`,
-            description: `Frappe chirurgicale instantanée depuis l'entrée de la surface ne laissant aucune chance au portier de ${opponentName}.`,
-            duration: '00:48',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '34e minute - 11:20',
-            player: mvpPlayerName,
-            impactScore: 98,
-            category: 'But Décisif',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+            title: `Temps forts ${segments[0].clipTimestamp} : Entame offensive DWT vs ${opponentName}`,
+            description: `Actions clés et percussion offensive menées par ${dwtRosterNames[0]} (Score final : ${realScoreDWT}-${realScoreOpp}).`,
+            player: dwtRosterNames[0],
+            impactScore: 96,
+            category: 'Action Offensive'
           },
           {
-            highlightId: `hl_${match._id}_2`,
-            title: `Contre-attaque fulgurante et passe décisive millimétrée de ${dwtRosterNames[1] || mvpPlayerName}`,
-            description: `Une-deux d'école et centre au cordeau transperçant l'arrière-garde de ${opponentName}.`,
-            duration: '00:55',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '68e minute - 15:40',
-            player: dwtRosterNames[1] || mvpPlayerName,
-            impactScore: 93,
-            category: 'Action Collective',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+            title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Construction & Occasion décisive`,
+            description: `Combinaisons collectives de ${dwtRosterNames[1] || dwtRosterNames[0]} face au bloc de ${opponentName}.`,
+            player: dwtRosterNames[1] || dwtRosterNames[0],
+            impactScore: 94,
+            category: 'Action Collective'
           },
           {
-            highlightId: `hl_${match._id}_3`,
-            title: `Arrêt réflexe du gardien DWT dans le temps additionnel`,
-            description: `Manchette décisive détournant une tête adverse sur coup de pied arrêté pour sceller le score final.`,
-            duration: '00:42',
-            videoUrl: baseVideoUrl,
-            thumbnailUrl: baseThumbnail,
-            clipTimestamp: '90+2e minute - 22:10',
-            player: dwtRosterNames[2] || mvpPlayerName,
+            title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Money Time & Consolidation du score`,
+            description: `Gestion des dernières minutes face à ${opponentName} jusqu'au score final (${realScoreDWT}-${realScoreOpp}).`,
+            player: dwtRosterNames[2] || dwtRosterNames[0],
             impactScore: 95,
-            category: 'Arrêt Décisif',
-            isPublishedToVideos: false,
-            isPublishedToNews: false,
-            isPublishedToYoutube: false,
-            youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+            category: 'Money Time'
           }
         ];
       }
     } else if (preset.type === 'moba') {
-      highlights = [
+      highlightTemplates = [
         {
-          highlightId: `hl_${match._id}_1`,
-          title: `Vol magistral du Baron Nashor à la 28e minute face à ${opponentName}`,
-          description: `Smite héroïque de ${mvpPlayerName} en infériorité numérique, retournant complètement le cours de la partie en faveur de Dark Wolf Team.`,
-          duration: '00:54',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: '28e minute - 18:20',
-          player: mvpPlayerName,
-          impactScore: 99,
-          category: 'Objectif Majeur',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+          title: `Temps forts ${segments[0].clipTimestamp} : Phase de lanes & Premiers objectifs`,
+          description: `Début de partie face à ${opponentName} en ${match.game} (${realScoreDWT}-${realScoreOpp}) mené par ${dwtRosterNames[0]}.`,
+          player: dwtRosterNames[0],
+          impactScore: 95,
+          category: 'Early Game'
         },
         {
-          highlightId: `hl_${match._id}_2`,
-          title: `Quadra Kill d'anthologie de ${mvpPlayerName} en teamfight 5v5 à l'Elder Dragon`,
-          description: `Placement chirurgical et enchaînement dévastateur anéantissant l'escouade de ${opponentName} au dragon ancestral.`,
-          duration: '01:05',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: '33e minute - 23:45',
-          player: mvpPlayerName,
+          title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Contrôle d'objectifs & Teamfights`,
+          description: `Rotations et combats d'équipe décisifs orchestrés par ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
+          player: dwtRosterNames[1] || dwtRosterNames[0],
           impactScore: 97,
-          category: 'Teamfight Décisif',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+          category: 'Teamfight 5v5'
         },
         {
-          highlightId: `hl_${match._id}_3`,
-          title: `Défense héroïque de la base 2v4 et contre-attaque victorieuse vers le Nexus`,
-          description: `Temporisation exemplaire sous les tourelles de Nexus par ${dwtRosterNames[1] || mvpPlayerName} ouvrant la voie au rush final.`,
-          duration: '00:46',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: '37e minute - 29:10',
-          player: dwtRosterNames[1] || mvpPlayerName,
-          impactScore: 92,
-          category: 'Action Collective',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-        }
-      ];
-    } else if (preset.type === 'rocket') {
-      highlights = [
-        {
-          highlightId: `hl_${match._id}_1`,
-          title: `Double-tap aérien spectaculaire de ${mvpPlayerName} sous la lucarne de ${opponentName}`,
-          description: `Lecture de trajectoire parfaite au mur et reprise instantanée dans la lucarne opposée.`,
-          duration: '00:32',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: '02:45',
-          player: mvpPlayerName,
-          impactScore: 98,
-          category: 'But Aérien',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-        },
-        {
-          highlightId: `hl_${match._id}_2`,
-          title: `Sauvetage acrobatique sur la ligne préservant le score face à ${opponentName}`,
-          description: `Pinch défensif in extremis détournant un tir cadré à 110 km/h.`,
-          duration: '00:28',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: '04:10',
-          player: dwtRosterNames[1] || mvpPlayerName,
-          impactScore: 94,
-          category: 'Arrêt Sauveur',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-        },
-        {
-          highlightId: `hl_${match._id}_3`,
-          title: `Golden Goal en prolongation offrant la victoire à Dark Wolf Team`,
-          description: `Passe aérienne au cordeau et reprise au premier poteau scellant le match.`,
-          duration: '00:35',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Overtime +01:15',
-          player: dwtRosterNames[2] || mvpPlayerName,
-          impactScore: 96,
-          category: 'But Décisif',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+          title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Push final & Clôture`,
+          description: `Séquence finale sur la Faille de l'Invocateur concluant cette confrontation face à ${opponentName}.`,
+          player: dwtRosterNames[2] || dwtRosterNames[0],
+          impactScore: 93,
+          category: 'Fin de Partie'
         }
       ];
     } else {
-      highlights = [
+      highlightTemplates = [
         {
-          highlightId: `hl_${match._id}_1`,
-          title: `Clutch 1v3 sous haute tension de ${mvpPlayerName} sur ${roundsOrMaps[0]?.mapName || 'la carte 1'}`,
-          description: `Sang-froid exceptionnel et précision chirurgicale pour éliminer les trois derniers joueurs de ${opponentName}.`,
-          duration: '00:48',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Manche 11 - 18:24',
-          player: mvpPlayerName,
-          impactScore: 98,
-          category: 'Clutch',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
-        },
-        {
-          highlightId: `hl_${match._id}_2`,
-          title: `Ace au fusil de précision et verrouillage de zone par ${dwtRosterNames[1] || mvpPlayerName}`,
-          description: `Série d'éliminations instantanées stoppant net l'assaut adverse et garantissant l'avantage économique.`,
-          duration: '01:06',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Manche 18 - 31:40',
-          player: dwtRosterNames[1] || mvpPlayerName,
+          title: `Temps forts ${segments[0].clipTimestamp} : Entame de match DWT vs ${opponentName}`,
+          description: `Actions marquantes du début de rencontre en ${match.game} (Score : ${realScoreDWT}-${realScoreOpp}).`,
+          player: dwtRosterNames[0],
           impactScore: 95,
-          category: 'Ace',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+          category: 'Entame'
         },
         {
-          highlightId: `hl_${match._id}_3`,
-          title: `Retake collectif et désamorçage in extremis face à ${opponentName}`,
-          description: `Coordination exemplaire et timing millimétré pour reprendre le site et neutraliser la menace.`,
-          duration: '00:54',
-          videoUrl: baseVideoUrl,
-          thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Manche 22 - 38:50',
-          player: dwtRosterNames[2] || mvpPlayerName,
-          impactScore: 92,
-          category: 'Action Collective',
-          isPublishedToVideos: false,
-          isPublishedToNews: false,
-          isPublishedToYoutube: false,
-          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+          title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Actions décisives de mi-match`,
+          description: `Moment charnière du match face à ${opponentName} porté par ${dwtRosterNames[1] || dwtRosterNames[0]}.`,
+          player: dwtRosterNames[1] || dwtRosterNames[0],
+          impactScore: 97,
+          category: 'Moment Clé'
+        },
+        {
+          title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Séquences finales`,
+          description: `Dernière ligne droite de l'affrontement face à ${opponentName} menée par ${dwtRosterNames[2] || dwtRosterNames[0]}.`,
+          player: dwtRosterNames[2] || dwtRosterNames[0],
+          impactScore: 94,
+          category: 'Fin de Match'
         }
       ];
     }
+
+    const highlights = segments.map((seg, idx) => {
+      const tpl = highlightTemplates[idx % highlightTemplates.length];
+      return {
+        highlightId: `hl_${match._id}_${idx + 1}`,
+        title: tpl.title,
+        description: tpl.description,
+        duration: seg.duration,
+        startSeconds: seg.startSeconds,
+        endSeconds: seg.endSeconds,
+        videoUrl: buildSegmentVideoUrl(seg),
+        thumbnailUrl: baseThumbnail,
+        clipTimestamp: seg.clipTimestamp,
+        player: tpl.player,
+        impactScore: tpl.impactScore,
+        category: tpl.category,
+        isPublishedToVideos: false,
+        isPublishedToNews: false,
+        isPublishedToYoutube: false,
+        youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+      };
+    });
 
   // Sauvegarder dans le match : le MVP officiel est affiché uniquement une fois le vote clos
   match.mvp = isVoteClosed ? finalMvpName : '';
   match.analysis = {
     analyzedAt: new Date(),
-    summary: `Analyse détaillée de la confrontation en ${match.game} face à ${opponentName} (${realScoreDWT} - ${realScoreOpp}).`,
+    summary: `Résumé réel du match ${match.game} contre ${opponentName} (${realScoreDWT}-${realScoreOpp}, durée totale ${formatSecondsToMMSS(totalDurationSec)}). ${highlights.length} extraits de ${segments[0].duration} générés.`,
     mvp: {
       gamertag: isVoteClosed ? finalMvpName : '',
       rating: topRating,
@@ -863,7 +771,8 @@ const generateMatchAnalysis = async (req, res, next) => {
       });
     }
 
-    await buildAndSaveAnalysis(match);
+    const { recordingDuration, highlightCount } = req.body || {};
+    await buildAndSaveAnalysis(match, { recordingDuration, highlightCount });
 
     res.status(200).json({
       success: true,
@@ -1101,13 +1010,13 @@ const publishHighlight = async (req, res, next) => {
     if (publishToVideos) {
       const newVideo = await Video.create({
         title: `${effectiveTitle} — DWT vs ${match.opponent}`,
-        subtitle: `Action décisive en ${match.game} (${match.tournamentName || 'Tournoi'})`,
-        description: highlight.description || `Action clé réalisée par ${highlight.player} lors de l'affrontement face à ${match.opponent}.`,
+        subtitle: `${match.game} (${match.tournamentName || 'Tournoi'}) • Extrait ${highlight.clipTimestamp || ''} (${highlight.duration || '05:00'})`,
+        description: highlight.description || `Extrait réel du match DWT vs ${match.opponent} réalisé par ${highlight.player}.`,
         category: 'match_highlight',
         videoUrl: effectiveVideoUrl,
         thumbnail: effectiveThumbnail,
-        duration: highlight.duration || '01:00',
-        views: `${Math.floor(Math.random() * 20) + 10}K vues`,
+        duration: highlight.duration || '05:00',
+        views: '0 vue',
         badge: 'HIGHLIGHT OFFICIEL',
         ctaText: 'Visionner le Match',
         ctaLink: '#matches-live',
@@ -1120,35 +1029,52 @@ const publishHighlight = async (req, res, next) => {
       createdVideoId = newVideo._id;
     }
 
-    // 2. Génération automatique de l'article de match (News collection)
+    // 2. Génération automatique de l'article de match (News collection) avec données 100% réelles
     if (publishToNews) {
+      const presetForNews = getPresetForGame(match.game);
+      const isFootball = presetForNews.type === 'football';
       const topPlayers = (match.analysis.playerStats || [])
         .filter((p) => p.team === 'DWT')
         .sort((a, b) => b.rating - a.rating);
 
       const statsSummaryText = topPlayers
-        .slice(0, 3)
-        .map((p) => `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} kills, ${p.deaths} morts, rating ${p.rating}`)
+        .slice(0, 5)
+        .map((p) =>
+          isFootball
+            ? `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} but(s), ${p.assists} passe(s), note ${p.rating}/10`
+            : `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} / ${p.deaths} / ${p.assists}, rating ${p.rating}`
+        )
         .join('\n');
 
-      const articleContent = `## Compte-rendu officiel du match : Dark Wolf Team vs ${match.opponent}
+      const matchDateStr = match.matchDate
+        ? new Date(match.matchDate).toLocaleString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'Date officielle';
+      const playersLine = (match.confirmedPlayers && match.confirmedPlayers.length > 0)
+        ? match.confirmedPlayers.join(', ')
+        : topPlayers.map((p) => p.gamertag).join(', ');
+      const mvpLine = match.mvpVoting?.status === 'closed' && match.mvp
+        ? match.mvp
+        : 'Vote MVP en cours par les joueurs et spectateurs';
 
-La Dark Wolf Team affrontait aujourd'hui la formation de **${match.opponent}** dans le cadre du tournoi **${match.tournamentName || 'Compétition Officielle'}** sur le titre **${match.game}**.
+      const articleContent = `## Compte-rendu officiel : Dark Wolf Team vs ${match.opponent}
 
-### Résultat final et score
-- **Score global** : Dark Wolf Team ${match.scoreDWT || 0} - ${match.scoreOpponent || 0} ${match.opponent}
+La Dark Wolf Team affrontait **${match.opponent}** le **${matchDateStr}** dans le cadre de **${match.tournamentName || 'Compétition Officielle'}** sur **${match.game}**.
+
+### Résultat et données réelles du match
+- **Score final** : Dark Wolf Team ${match.scoreDWT || 0} - ${match.scoreOpponent || 0} ${match.opponent}
 - **Format** : ${match.format || 'BO3'}
-- **MVP de la rencontre** : **${match.mvp || highlight.player}**
+- **Joueurs alignés** : ${playersLine || 'Effectif DWT'}
+- **MVP du match** : **${mvpLine}**
 
-### Highlight du match : ${effectiveTitle}
+### Highlight sélectionné : ${effectiveTitle}
 ${highlight.description}
 
-Cette action majeure réalisée par **${highlight.player}** (${highlight.clipTimestamp}) a constitué un tournant psychologique et tactique décisif pour l'équipe.
+Extrait issu de la séquence **${highlight.clipTimestamp}** (durée **${highlight.duration}**), mettant en avant **${highlight.player}**.
 
-### Performances individuelles remarquables
+### Bilan des joueurs sur la rencontre
 ${statsSummaryText}
 
-Retrouvez le replay intégral et les analyses de chaque carte dans l'espace de diffusion dédié sur notre plateforme officielle.`;
+Retrouvez l'intégralité du replay et votez pour le MVP dans l'espace de visionnage officiel.`;
 
       const newNews = await News.create({
         title: `[MATCH RECAP] DWT vs ${match.opponent} : ${effectiveTitle}`,

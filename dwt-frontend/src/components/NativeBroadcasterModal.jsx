@@ -230,18 +230,22 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
       });
 
       const vodUrl = res.data?.path || res.data?.url;
+      const recordedDurationSeconds = Math.max(elapsedTime, 1);
 
-      // Mettre à jour le match comme terminé avec VOD enregistrée (déclenche automatiquement les 2-3 highlights)
+      // Mettre à jour le match comme terminé avec VOD enregistrée et durée réelle
       await API.put(`/matches/${match._id}`, {
         status: 'finished',
         streamUrl: vodUrl,
         vodUrl: vodUrl,
         isRecorded: true,
+        recordingDuration: recordedDurationSeconds,
         recordedAt: new Date().toISOString()
       });
 
-      // S'assurer que l'analyse complète et les 2-3 highlights sont prêts dans son espace
-      await API.post(`/matches/${match._id}/analyze`).catch(() => {});
+      // Générer automatiquement 2 à 3 highlights découpés selon la durée réelle du match
+      await API.post(`/matches/${match._id}/analyze`, {
+        recordingDuration: recordedDurationSeconds
+      }).catch(() => {});
 
       showToast?.('Match enregistré avec succès ! 2 à 3 highlights créés dans son espace.', 'success');
       onMatchUpdated?.();
@@ -282,13 +286,38 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
       const uploadedPath = res.data?.path || res.data?.url;
       setUploadedVideoUrl(uploadedPath);
 
-      // Mettre à jour le match
+      // Lire la durée réelle du fichier vidéo sélectionné
+      let detectedDuration = 0;
+      try {
+        detectedDuration = await new Promise((resolve) => {
+          const tempVideo = document.createElement('video');
+          tempVideo.preload = 'metadata';
+          tempVideo.onloadedmetadata = () => {
+            const d = Number.isFinite(tempVideo.duration) ? Math.round(tempVideo.duration) : 0;
+            URL.revokeObjectURL(tempVideo.src);
+            resolve(d);
+          };
+          tempVideo.onerror = () => resolve(0);
+          tempVideo.src = URL.createObjectURL(file);
+        });
+      } catch {
+        detectedDuration = 0;
+      }
+
+      // Mettre à jour le match avec vidéo et durée réelle
       await API.put(`/matches/${match._id}`, {
         streamUrl: uploadedPath,
         vodUrl: uploadedPath,
         isRecorded: true,
+        ...(detectedDuration > 0 ? { recordingDuration: detectedDuration } : {}),
         recordedAt: new Date().toISOString()
       });
+
+      if (detectedDuration > 0) {
+        await API.post(`/matches/${match._id}/analyze`, {
+          recordingDuration: detectedDuration
+        }).catch(() => {});
+      }
 
       showToast?.('Fichier vidéo du match téléversé avec succès sur le serveur DWT !', 'success');
       onMatchUpdated?.();

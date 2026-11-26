@@ -54,6 +54,10 @@ const matchSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    recordingDuration: {
+      type: Number,
+      default: 0
+    },
     recordedAt: {
       type: Date
     },
@@ -144,7 +148,9 @@ const matchSchema = new mongoose.Schema(
           highlightId: { type: String, required: true },
           title: { type: String, required: true },
           description: { type: String, default: '' },
-          duration: { type: String, default: '00:45' },
+          duration: { type: String, default: '05:00' },
+          startSeconds: { type: Number, default: 0 },
+          endSeconds: { type: Number, default: 300 },
           videoUrl: { type: String, default: '' },
           thumbnailUrl: { type: String, default: '' },
           clipTimestamp: { type: String, default: '' },

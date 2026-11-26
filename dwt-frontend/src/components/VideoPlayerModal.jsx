@@ -1,6 +1,21 @@
 import React, { useEffect } from 'react';
 import { X, ExternalLink, Eye, Clock, Sparkles, ShoppingBag, Trophy, UserPlus, Film, Play } from 'lucide-react';
 
+// Extraire les bornes temporelles (#t=start,end) d'une vidéo segmentée
+export const parseMediaFragmentBounds = (url = '', startSecProp = null, endSecProp = null) => {
+  let start = typeof startSecProp === 'number' && startSecProp >= 0 ? startSecProp : 0;
+  let end = typeof endSecProp === 'number' && endSecProp > start ? endSecProp : 0;
+  const hashIdx = (url || '').indexOf('#t=');
+  if (hashIdx !== -1) {
+    const parts = url.slice(hashIdx + 3).split(',');
+    const s = parseFloat(parts[0]);
+    const e = parseFloat(parts[1]);
+    if (!Number.isNaN(s) && s >= 0) start = s;
+    if (!Number.isNaN(e) && e > start) end = e;
+  }
+  return { start, end };
+};
+
 // Helper pour extraire l'URL d'intégration propre (YouTube ou MP4 téléversé)
 export const getCleanEmbedUrl = (url = '') => {
   if (!url) return '';
@@ -55,7 +70,8 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onNavigate }) => {
   if (!isOpen || !video) return null;
 
   const embedUrl = getCleanEmbedUrl(video.videoUrl);
-  const isDirectVideo = /\.(mp4|webm|mov|ogg|mkv|m4v)(\?.*)?$/i.test(embedUrl) || embedUrl.includes('/uploads/');
+  const isDirectVideo = /\.(mp4|webm|mov|ogg|mkv|m4v)(\?.*)?(#.*)?$/i.test(embedUrl) || embedUrl.includes('/uploads/');
+  const { start: clipStartSec, end: clipEndSec } = parseMediaFragmentBounds(video.videoUrl);
 
   const getCategoryBadgeStyle = (cat) => {
     switch (cat) {
@@ -209,9 +225,20 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onNavigate }) => {
         <div style={{ position: 'relative', width: '100%', paddingTop: '56.25%', background: '#000' }}>
           {isDirectVideo ? (
             <video
+              key={embedUrl}
               src={embedUrl}
               controls
               autoPlay
+              onLoadedMetadata={(e) => {
+                if (clipStartSec > 0 && Number.isFinite(e.currentTarget.duration) && clipStartSec < e.currentTarget.duration) {
+                  e.currentTarget.currentTime = clipStartSec;
+                }
+              }}
+              onTimeUpdate={(e) => {
+                if (clipEndSec > clipStartSec && e.currentTarget.currentTime >= clipEndSec) {
+                  e.currentTarget.pause();
+                }
+              }}
               style={{
                 position: 'absolute',
                 top: 0,

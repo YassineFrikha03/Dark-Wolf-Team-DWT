@@ -27,6 +27,7 @@ import {
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { SOCIAL_LINKS } from '../config/socialLinks';
+import { parseMediaFragmentBounds } from './VideoPlayerModal';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const [reactions, setReactions] = useState([]);
@@ -210,7 +211,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       clean.startsWith('blob:') ||
       clean.startsWith('data:video') ||
       clean.includes('/uploads/') ||
-      /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(clean)
+      /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?(#.*)?$/i.test(clean)
     );
   };
 
@@ -218,6 +219,9 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const currentVideoSource = selectedHighlight ? selectedHighlight.videoUrl : (match.vodUrl || match.streamUrl);
   const isNativeVideo = isNativeVideoUrl(currentVideoSource);
   const streamEmbed = !isNativeVideo ? getEmbedStreamUrl(currentVideoSource, match.game, isLive) : null;
+  const activeClipBounds = selectedHighlight
+    ? parseMediaFragmentBounds(currentVideoSource, selectedHighlight.startSeconds, selectedHighlight.endSeconds)
+    : { start: 0, end: 0 };
 
   const formattedDate = match.matchDate
     ? new Date(match.matchDate).toLocaleDateString('fr-FR', {
@@ -741,6 +745,20 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                     controls
                     autoPlay
                     playsInline
+                    onLoadedMetadata={(e) => {
+                      if (
+                        activeClipBounds.start > 0 &&
+                        Number.isFinite(e.currentTarget.duration) &&
+                        activeClipBounds.start < e.currentTarget.duration
+                      ) {
+                        e.currentTarget.currentTime = activeClipBounds.start;
+                      }
+                    }}
+                    onTimeUpdate={(e) => {
+                      if (activeClipBounds.end > activeClipBounds.start && e.currentTarget.currentTime >= activeClipBounds.end) {
+                        e.currentTarget.pause();
+                      }
+                    }}
                     style={{
                       width: '100%',
                       height: '100%',
