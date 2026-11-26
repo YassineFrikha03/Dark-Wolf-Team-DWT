@@ -9,258 +9,62 @@ import {
   Mic,
   MicOff,
   Monitor,
-  Sparkles,
   Check,
-  AlertCircle,
-  RefreshCw,
   Eye,
-  Film,
-  Clock,
-  ExternalLink
+  Minimize2
 } from 'lucide-react';
 import API from '../services/api';
-import { getImageUrl } from '../utils/imageUrl';
+import { useBroadcast } from '../context/BroadcastContext';
 
-const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showToast }) => {
+const NativeBroadcasterModal = ({
+  match: propMatch,
+  isOpen: propIsOpen,
+  onClose: propOnClose,
+  onMatchUpdated,
+  onVisitSite,
+  showToast
+}) => {
+  const broadcast = useBroadcast();
   const [activeTab, setActiveTab] = useState('screen'); // 'screen' | 'upload'
-  const [isCapturing, setIsCapturing] = useState(false);
-  const [isBroadcasting, setIsBroadcasting] = useState(false);
-  const [useMic, setUseMic] = useState(true);
-  const [elapsedTime, setElapsedTime] = useState(0);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [isUploading, setIsUploading] = useState(false);
+  const [localUploadProgress, setLocalUploadProgress] = useState(0);
+  const [localUploading, setLocalUploading] = useState(false);
   const [uploadedVideoUrl, setUploadedVideoUrl] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
 
   const screenVideoRef = useRef(null);
-  const mediaStreamRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
-  const recordedChunksRef = useRef([]);
-  const timerRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Nettoyage à la fermeture
-  useEffect(() => {
-    if (!isOpen) {
-      stopCapture();
-      setElapsedTime(0);
-    }
-  }, [isOpen]);
+  const match = propMatch || broadcast?.activeMatch;
+  const isOpen = propIsOpen !== undefined ? propIsOpen : broadcast?.isStudioOpen;
+  const isCapturing = broadcast?.isCapturing || false;
+  const isBroadcasting = broadcast?.isBroadcasting || false;
+  const isUploading = broadcast?.isUploading || localUploading;
+  const uploadProgress = broadcast?.isUploading ? broadcast.uploadProgress : localUploadProgress;
+  const elapsedTime = broadcast?.elapsedTime || 0;
+  const useMic = broadcast?.useMic ?? true;
 
-  // Chronomètre de diffusion
+  // Attacher le flux vidéo existant dès l'ouverture (y compris après retour depuis une autre page)
   useEffect(() => {
-    if (isBroadcasting) {
-      timerRef.current = setInterval(() => {
-        setElapsedTime((prev) => prev + 1);
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
+    if (isOpen && screenVideoRef.current && broadcast?.attachPreviewVideo) {
+      broadcast.attachPreviewVideo(screenVideoRef.current);
     }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isBroadcasting]);
+  }, [isOpen, isCapturing, isBroadcasting]);
+
+  // Fermer la fenêtre sans interrompre le direct actif
+  const handleCloseOnly = () => {
+    if (propOnClose) {
+      propOnClose();
+    } else {
+      broadcast?.closeStudioModal();
+    }
+  };
 
   if (!isOpen || !match) return null;
 
-  // Démarrer la capture d'écran / jeu directement dans le navigateur (Zéro app externe)
-  const startCapture = async () => {
-    try {
-      // 1. Capture écran / fenêtre de jeu + audio système
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          displaySurface: 'monitor',
-          cursor: 'always',
-          frameRate: { ideal: 60, max: 60 },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
-        },
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true
-        }
-      });
-
-      // 2. Microphone commentateur optionnel
-      let combinedStream = displayStream;
-      if (useMic) {
-        try {
-          const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-          const destination = audioContext.createMediaStreamDestination();
-
-          if (displayStream.getAudioTracks().length > 0) {
-            const displaySource = audioContext.createMediaStreamSource(displayStream);
-            displaySource.connect(destination);
-          }
-
-          if (micStream.getAudioTracks().length > 0) {
-            const micSource = audioContext.createMediaStreamSource(micStream);
-            micSource.connect(destination);
-          }
-
-          const combinedAudioTracks = destination.stream.getAudioTracks();
-          combinedStream = new MediaStream([
-            ...displayStream.getVideoTracks(),
-            ...(combinedAudioTracks.length > 0 ? combinedAudioTracks : displayStream.getAudioTracks())
-          ]);
-        } catch (micErr) {
-          console.warn('Microphone non disponible, poursuite avec audio système :', micErr);
-        }
-      }
-
-      mediaStreamRef.current = combinedStream;
-
-      if (screenVideoRef.current) {
-        screenVideoRef.current.srcObject = combinedStream;
-        screenVideoRef.current.play().catch(() => {});
-      }
-
-      // Détecter si l'utilisateur arrête le partage via l'UI du navigateur
-      displayStream.getVideoTracks()[0].onended = () => {
-        stopBroadcastAndSave();
-      };
-
-      setIsCapturing(true);
-      showToast?.('Capture de la fenêtre de jeu initialisée avec succès', 'success');
-    } catch (err) {
-      console.error('Erreur getDisplayMedia :', err);
-      showToast?.('Impossible d\'accéder à la capture d\'écran (autorisation refusée ou annulée)', 'error');
-    }
-  };
-
-  // Arrêter la capture
-  const stopCapture = () => {
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-    }
-    if (screenVideoRef.current) {
-      screenVideoRef.current.srcObject = null;
-    }
-    setIsCapturing(false);
-    setIsBroadcasting(false);
-  };
-
-  // Lancer la diffusion en direct sur le site (avec écriture temps réel sur le serveur)
-  const startLiveBroadcast = async () => {
-    if (!mediaStreamRef.current) {
-      await startCapture();
-    }
-
-    if (!mediaStreamRef.current) return;
-
-    try {
-      recordedChunksRef.current = [];
-
-      // Initialiser le fichier flux live sur le serveur et passer le match en statut LIVE
-      await API.post(`/matches/${match._id}/live-start`);
-
-      const options = { mimeType: 'video/webm;codecs=vp9,opus' };
-      if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-        options.mimeType = 'video/webm';
-      }
-
-      const recorder = new MediaRecorder(mediaStreamRef.current, options);
-      mediaRecorderRef.current = recorder;
-
-      const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`dwt_match_stream_${match._id}`) : null;
-      if (bc) {
-        bc.postMessage({ type: 'LIVE_STARTED', matchId: match._id });
-      }
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          recordedChunksRef.current.push(event.data);
-
-          // Envoyer le segment en direct au serveur pour les spectateurs
-          const chunkFd = new FormData();
-          chunkFd.append('chunk', event.data, 'chunk.webm');
-          API.post(`/matches/${match._id}/live-chunk`, chunkFd, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-          }).catch(() => {});
-
-          if (bc) {
-            event.data.arrayBuffer().then((buf) => {
-              bc.postMessage({ type: 'LIVE_CHUNK', buffer: buf });
-            }).catch(() => {});
-          }
-        }
-      };
-
-      recorder.start(2000); // Segment temps réel toutes les 2 secondes
-      setIsBroadcasting(true);
-
-      showToast?.('Match publié EN DIRECT sur le site ! Enregistrement et diffusion actifs.', 'success');
-      onMatchUpdated?.();
-    } catch (err) {
-      console.error('Erreur démarrage recorder :', err);
-      showToast?.('Erreur lors du démarrage du flux de diffusion direct', 'error');
-    }
-  };
-
-  // Arrêter la diffusion, enregistrer le match et générer automatiquement les highlights Broadcast
-  const stopBroadcastAndSave = async () => {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      await new Promise((resolve) => {
-        recorder.onstop = () => resolve();
-        try {
-          recorder.stop();
-        } catch {
-          resolve();
-        }
-      });
-    }
-
-    stopCapture();
-    setIsBroadcasting(false);
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
-      bc.postMessage({ type: 'LIVE_ENDED', matchId: match._id });
-      bc.close();
-    }
-
-    const chunks = recordedChunksRef.current;
-    const recordedDurationSeconds = Math.max(elapsedTime, 1);
-
-    try {
-      showToast?.('Fin du match live : enregistrement et création automatique des highlights...', 'info');
-      setIsUploading(true);
-
-      let uploadedVodUrl = '';
-      if (chunks.length > 0) {
-        const blob = new Blob(chunks, { type: 'video/webm' });
-        const formData = new FormData();
-        formData.append('file', blob, `match-vod-${match._id}-${Date.now()}.webm`);
-
-        const uploadRes = await API.post('/upload', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          onUploadProgress: (progressEvent) => {
-            const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
-            setUploadProgress(percent);
-          }
-        });
-        uploadedVodUrl = uploadRes.data?.path || uploadRes.data?.url || '';
-      }
-
-      // Finaliser le match, sauvegarder la VOD et générer automatiquement les highlights style Broadcast prêts à publier
-      await API.post(`/matches/${match._id}/live-finish`, {
-        vodUrl: uploadedVodUrl,
-        recordingDuration: recordedDurationSeconds
-      });
-
-      showToast?.('Match enregistré et highlights Broadcast générés ! Prêts à être publiés.', 'success');
-      onMatchUpdated?.();
-      onClose();
-    } catch (err) {
-      console.error('Erreur sauvegarde VOD :', err);
-      showToast?.('Erreur lors de la sauvegarde du match et de la création des highlights', 'error');
-    } finally {
-      setIsUploading(false);
-      setUploadProgress(0);
-    }
+  const formatTimer = (sec) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
   // Téléversement direct d'un fichier vidéo existant (.mp4, .webm)
@@ -273,8 +77,8 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     }
 
     try {
-      setIsUploading(true);
-      setUploadProgress(0);
+      setLocalUploading(true);
+      setLocalUploadProgress(0);
 
       const formData = new FormData();
       formData.append('file', file);
@@ -283,14 +87,13 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
         headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (progressEvent) => {
           const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
-          setUploadProgress(percent);
+          setLocalUploadProgress(percent);
         }
       });
 
       const uploadedPath = res.data?.path || res.data?.url;
       setUploadedVideoUrl(uploadedPath);
 
-      // Lire la durée réelle du fichier vidéo sélectionné
       let detectedDuration = 0;
       try {
         detectedDuration = await new Promise((resolve) => {
@@ -308,35 +111,28 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
         detectedDuration = 0;
       }
 
-      // Mettre à jour le match avec vidéo et durée réelle
       await API.put(`/matches/${match._id}`, {
         streamUrl: uploadedPath,
         vodUrl: uploadedPath,
+        broadcastMode: 'native',
         isRecorded: true,
         ...(detectedDuration > 0 ? { recordingDuration: detectedDuration } : {}),
         recordedAt: new Date().toISOString()
       });
 
-      if (detectedDuration > 0) {
-        await API.post(`/matches/${match._id}/analyze`, {
-          recordingDuration: detectedDuration
-        }).catch(() => {});
-      }
+      await API.post(`/matches/${match._id}/analyze`, {
+        ...(detectedDuration > 0 ? { recordingDuration: detectedDuration } : {})
+      }).catch(() => {});
 
-      showToast?.('Fichier vidéo du match téléversé avec succès sur le serveur DWT !', 'success');
+      showToast?.('Vidéo téléversée et highlights créés avec succès', 'success');
+      window.dispatchEvent(new Event('dwt_matches_updated'));
       onMatchUpdated?.();
     } catch (err) {
       console.error('Erreur upload vidéo match :', err);
       showToast?.(err.response?.data?.message || 'Erreur lors du téléversement de la vidéo', 'error');
     } finally {
-      setIsUploading(false);
+      setLocalUploading(false);
     }
-  };
-
-  const formatTimer = (sec) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
   return (
@@ -354,9 +150,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
         padding: '16px',
         overflowY: 'auto'
       }}
-      onClick={() => {
-        if (!isBroadcasting) onClose();
-      }}
+      onClick={handleCloseOnly}
     >
       <div
         className="dash-modal-box"
@@ -374,19 +168,11 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Bouton Fermer */}
+        {/* Bouton Réduire / Fermer sans couper le direct */}
         <button
-          onClick={() => {
-            if (isBroadcasting) {
-              if (window.confirm('Une diffusion est en cours. Voulez-vous vraiment l\'interrompre ?')) {
-                stopBroadcastAndSave();
-                onClose();
-              }
-            } else {
-              stopCapture();
-              onClose();
-            }
-          }}
+          type="button"
+          onClick={handleCloseOnly}
+          title={isBroadcasting ? 'Réduire la fenêtre sans couper la diffusion en direct' : 'Fermer'}
           style={{
             position: 'absolute',
             top: '16px',
@@ -403,7 +189,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
             cursor: 'pointer'
           }}
         >
-          <X size={16} />
+          {isBroadcasting ? <Minimize2 size={16} /> : <X size={16} />}
         </button>
 
         {/* En-tête */}
@@ -425,10 +211,10 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
           </div>
           <div>
             <h2 style={{ margin: 0, fontFamily: '"Orbitron", sans-serif', fontSize: '18px', color: '#fff', letterSpacing: '0.05em' }}>
-              STUDIO DE DIFFUSION NATIF (100% SANS APPLICATION EXTERNE)
+              MON DIFFUSEUR NATIF DWT (100% SANS APPLICATION EXTERNE)
             </h2>
             <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
-              Diffusez votre match DWT vs {match.opponent} ({match.game}) directement depuis votre navigateur ou téléversez votre fichier vidéo.
+              Diffusez DWT vs {match.opponent} ({match.game}) en direct. Vous pourrez ensuite parcourir toutes les pages du site comme visiteur sans interrompre le live.
             </div>
           </div>
         </div>
@@ -453,7 +239,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
             }}
           >
             <Monitor size={15} />
-            <span>Capture Directe Écran / Jeu (Sans OBS)</span>
+            <span>Capture Directe Écran / Jeu</span>
           </button>
 
           <button
@@ -474,14 +260,13 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
             }}
           >
             <Upload size={15} />
-            <span>Téléverser un Fichier Vidéo Direct (.MP4 / .WEBM)</span>
+            <span>Téléverser un Fichier Vidéo (.MP4 / .WEBM)</span>
           </button>
         </div>
 
-        {/* CONTENU ONGLET 1 : CAPTURE DIRECTE D'ÉCRAN / FENÊTRE DE JEU */}
+        {/* CONTENU ONGLET 1 : CAPTURE DIRECTE */}
         {activeTab === 'screen' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {/* Moniteur de Prévisualisation Vidéo 16:9 */}
             <div
               style={{
                 position: 'relative',
@@ -528,12 +313,12 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
                     MONITEUR DE DIFFUSION EN ATTENTE
                   </div>
                   <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '460px', lineHeight: 1.5, marginBottom: '16px' }}>
-                    Aucun logiciel externe requis. Cliquez sur « Démarrer la Capture » ci-dessous, puis sélectionnez la fenêtre de votre jeu ou votre écran complet avec l'audio.
+                    Cliquez sur « Démarrer la Capture », puis choisissez votre fenêtre de jeu ou votre écran. Une fois le live lancé, vous pouvez naviguer librement sur tout le site en mode visiteur.
                   </p>
                   <button
                     type="button"
                     className="btn-rejoindre"
-                    onClick={startCapture}
+                    onClick={() => broadcast?.startCapture(match)}
                     style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 22px', fontSize: '13px', cursor: 'pointer' }}
                   >
                     <Play size={16} fill="#fff" />
@@ -542,7 +327,6 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
                 </div>
               )}
 
-              {/* Badge d'état Live en surimpression */}
               {isBroadcasting && (
                 <div
                   style={{
@@ -567,7 +351,18 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
               )}
             </div>
 
-            {/* Barre de Commandes du Caster */}
+            {isUploading && (
+              <div style={{ background: '#0a0e17', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#cbd5e1', marginBottom: '6px', fontWeight: '700' }}>
+                  <span>Enregistrement du match et création automatique des highlights Broadcast...</span>
+                  <span style={{ color: '#e60000' }}>{uploadProgress}%</span>
+                </div>
+                <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '4px', overflow: 'hidden' }}>
+                  <div style={{ width: `${uploadProgress}%`, height: '100%', background: 'linear-gradient(90deg, #e60000, #ff4d4d)', transition: 'width 0.2s' }}></div>
+                </div>
+              </div>
+            )}
+
             <div
               style={{
                 display: 'flex',
@@ -581,70 +376,100 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
                 border: '1px solid rgba(255,255,255,0.08)'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setUseMic(!useMic)}
-                  style={{
-                    background: useMic ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.06)',
-                    border: useMic ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.15)',
-                    color: useMic ? '#22c55e' : '#94a3b8',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                  title="Activer ou désactiver votre micro commentateur"
-                >
-                  {useMic ? <Mic size={14} /> : <MicOff size={14} />}
-                  <span>{useMic ? 'Micro Commentateur Activé' : 'Micro Désactivé'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => broadcast?.setUseMic(!useMic)}
+                style={{
+                  background: useMic ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.06)',
+                  border: useMic ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.15)',
+                  color: useMic ? '#22c55e' : '#94a3b8',
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {useMic ? <Mic size={14} /> : <MicOff size={14} />}
+                <span>{useMic ? 'Micro Commentateur Activé' : 'Micro Désactivé'}</span>
+              </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 {!isBroadcasting ? (
                   <button
                     type="button"
                     className="btn-rejoindre"
-                    onClick={startLiveBroadcast}
+                    onClick={() => broadcast?.startLiveBroadcast(match)}
+                    disabled={isUploading}
                     style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 22px', fontSize: '13px', cursor: 'pointer' }}
                   >
                     <Radio size={16} />
-                    <span>Lancer la Diffusion Directe sur le Site</span>
+                    <span>Lancer le Direct sur le Site</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={stopBroadcastAndSave}
-                    style={{
-                      background: '#ef4444',
-                      border: '1px solid #dc2626',
-                      color: '#fff',
-                      borderRadius: '6px',
-                      padding: '10px 22px',
-                      fontSize: '13px',
-                      fontWeight: '800',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      boxShadow: '0 0 20px rgba(239, 68, 68, 0.4)'
-                    }}
-                  >
-                    <Square size={14} fill="#fff" />
-                    <span>Arrêter la Diffusion & Sauvegarder la VOD</span>
-                  </button>
+                  <>
+                    {onVisitSite && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleCloseOnly();
+                          onVisitSite();
+                        }}
+                        style={{
+                          background: 'rgba(56, 189, 248, 0.15)',
+                          border: '1px solid rgba(56, 189, 248, 0.45)',
+                          color: '#38bdf8',
+                          borderRadius: '6px',
+                          padding: '10px 16px',
+                          fontSize: '12px',
+                          fontWeight: '800',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <Eye size={14} />
+                        <span>Réduire & Visiter le Site (Mode Visiteur)</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await broadcast?.stopBroadcastAndSave();
+                        onMatchUpdated?.();
+                      }}
+                      disabled={isUploading}
+                      style={{
+                        background: '#ef4444',
+                        border: '1px solid #dc2626',
+                        color: '#fff',
+                        borderRadius: '6px',
+                        padding: '10px 20px',
+                        fontSize: '12px',
+                        fontWeight: '800',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 0 20px rgba(239, 68, 68, 0.4)'
+                      }}
+                    >
+                      <Square size={14} fill="#fff" />
+                      <span>Arrêter & Créer Highlights</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
           </div>
         )}
 
-        {/* CONTENU ONGLET 2 : TÉLÉVERSEMENT DE FICHIER VIDÉO DIRECT */}
+        {/* CONTENU ONGLET 2 : UPLOAD DIRECT */}
         {activeTab === 'upload' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div
@@ -688,7 +513,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
                 GLISSEZ-DÉPOSEZ VOTRE FICHIER VIDÉO DE MATCH
               </div>
               <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '420px', margin: '0 auto 14px', lineHeight: 1.5 }}>
-                Formats acceptés : <strong>MP4, WebM, MKV</strong> jusqu'à <strong>500 Mo</strong>. Le fichier sera hébergé directement sur le serveur de la Dark Wolf Team.
+                Formats acceptés : MP4, WebM, MKV jusqu'à 500 Mo. Le fichier sera découpé automatiquement en highlights.
               </p>
               <button
                 type="button"
@@ -699,7 +524,6 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
               </button>
             </div>
 
-            {/* Barre de progression du téléversement */}
             {isUploading && (
               <div style={{ background: '#0a0e17', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '14px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#cbd5e1', marginBottom: '6px', fontWeight: '700' }}>
@@ -712,7 +536,6 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
               </div>
             )}
 
-            {/* Confirmation de vidéo liée */}
             {(uploadedVideoUrl || match.vodUrl || match.streamUrl) && (
               <div
                 style={{
@@ -735,35 +558,6 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
                   <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px', wordBreak: 'break-all' }}>
                     {uploadedVideoUrl || match.vodUrl || match.streamUrl}
                   </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    type="button"
-                    className="btn-secondaire"
-                    onClick={() => {
-                      API.put(`/matches/${match._id}`, { status: 'live' }).then(() => {
-                        showToast?.('Match défini en DIRECT avec diffusion du fichier vidéo', 'success');
-                        onMatchUpdated?.();
-                      });
-                    }}
-                    style={{ padding: '6px 12px', fontSize: '11px', cursor: 'pointer' }}
-                  >
-                    Diffuser en LIVE
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondaire"
-                    onClick={() => {
-                      API.put(`/matches/${match._id}`, { status: 'finished' }).then(() => {
-                        showToast?.('Match défini en REPLAY TERMINÉ', 'success');
-                        onMatchUpdated?.();
-                      });
-                    }}
-                    style={{ padding: '6px 12px', fontSize: '11px', cursor: 'pointer' }}
-                  >
-                    Définir comme Replay
-                  </button>
                 </div>
               </div>
             )}

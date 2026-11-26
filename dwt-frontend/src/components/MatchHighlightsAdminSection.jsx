@@ -26,7 +26,7 @@ import {
 import API from '../services/api';
 import { SOCIAL_LINKS } from '../config/socialLinks';
 import LiveMatchModal from './LiveMatchModal';
-import NativeBroadcasterModal from './NativeBroadcasterModal';
+import { useBroadcast } from '../context/BroadcastContext';
 import { getCleanEmbedUrl, parseMediaFragmentBounds } from './VideoPlayerModal';
 import { getImageUrl } from '../utils/imageUrl';
 
@@ -48,6 +48,7 @@ const formatDurationReadable = (sec = 0) => {
 };
 
 const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast, openConfirm }) => {
+  const broadcast = useBroadcast();
   const [localMatches, setLocalMatches] = useState(Array.isArray(matches) ? matches : []);
   const [selectedMatchId, setSelectedMatchId] = useState(() => (Array.isArray(matches) && matches[0]?._id) || '');
   const [analyzingMatchId, setAnalyzingMatchId] = useState(null);
@@ -66,7 +67,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
   // Modales
   const [previewMatch, setPreviewMatch] = useState(null);
-  const [showBroadcasterModal, setShowBroadcasterModal] = useState(false);
   const [youtubeModal, setYoutubeModal] = useState({
     isOpen: false,
     highlight: null,
@@ -95,7 +95,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
   // Déverrouiller systématiquement le scroll dès qu'aucune modale n'est ouverte ou au démontage
   useEffect(() => {
-    if (!previewMatch && !showBroadcasterModal && !highlightModal.isOpen && !youtubeModal.isOpen) {
+    if (!previewMatch && !highlightModal.isOpen && !youtubeModal.isOpen) {
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
     }
@@ -103,7 +103,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
     };
-  }, [previewMatch, showBroadcasterModal, highlightModal.isOpen, youtubeModal.isOpen]);
+  }, [previewMatch, highlightModal.isOpen, youtubeModal.isOpen]);
 
   // Synchroniser les matches locaux
   useEffect(() => {
@@ -504,17 +504,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         />
       )}
 
-      {/* Modale Studio Diffusion Directe */}
-      {showBroadcasterModal && currentMatch && (
-        <NativeBroadcasterModal
-          match={currentMatch}
-          isOpen={showBroadcasterModal}
-          onClose={() => setShowBroadcasterModal(false)}
-          onMatchUpdated={onRefreshMatches}
-          showToast={showToast}
-        />
-      )}
-
       {/* Modale Formulaire Highlight */}
       {highlightModal.isOpen && (
         <div
@@ -886,7 +875,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                 <button
                   type="button"
                   className="btn-secondaire"
-                  onClick={() => setShowBroadcasterModal(true)}
+                  onClick={() => broadcast?.openStudio(currentMatch)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer', background: 'rgba(230,0,0,0.12)', borderColor: '#e60000' }}
                 >
                   <Radio size={13} color="#ff4d4d" />

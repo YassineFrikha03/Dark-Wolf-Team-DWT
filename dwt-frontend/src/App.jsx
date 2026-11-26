@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
+import { BroadcastProvider, useBroadcast } from './context/BroadcastContext';
 import API from './services/api';
+import NativeBroadcasterModal from './components/NativeBroadcasterModal';
+import FloatingLiveStudioBar from './components/FloatingLiveStudioBar';
 
 import IntroCinematic from './components/IntroCinematic';
 import CustomCursor from './components/CustomCursor';
@@ -153,6 +156,9 @@ function AppContent() {
 
   useEffect(() => {
     fetchData();
+    const handleMatchesUpdated = () => fetchData();
+    window.addEventListener('dwt_matches_updated', handleMatchesUpdated);
+    return () => window.removeEventListener('dwt_matches_updated', handleMatchesUpdated);
   }, []);
 
   // Synchronisation dynamique du chemin URL avec la vue courante (React Router location)
@@ -1056,6 +1062,29 @@ function AppContent() {
       <WolfChatbot />
         </>
       )}
+
+      {/* Studio Diffusion Directe Persistant (permet à l'admin de naviguer comme visiteur pendant le live) */}
+      <NativeBroadcasterModal
+        onMatchUpdated={fetchData}
+        onVisitSite={() => {
+          goToSite();
+          setTimeout(() => {
+            document.querySelector('#matches-live')?.scrollIntoView({ behavior: 'smooth' });
+          }, 180);
+        }}
+      />
+
+      {/* Barre flottante du Live actif visible sur toutes les pages (Admin et Visiteur) */}
+      <FloatingLiveStudioBar
+        currentView={currentView}
+        onVisitSite={() => {
+          goToSite();
+          setTimeout(() => {
+            document.querySelector('#matches-live')?.scrollIntoView({ behavior: 'smooth' });
+          }, 180);
+        }}
+        onGoToAdmin={goToAdmin}
+      />
     </>
   );
 }
@@ -1064,7 +1093,9 @@ function App() {
   return (
     <AuthProvider>
       <CartProvider>
-        <AppContent />
+        <BroadcastProvider>
+          <AppContent />
+        </BroadcastProvider>
       </CartProvider>
     </AuthProvider>
   );

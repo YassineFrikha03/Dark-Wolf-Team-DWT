@@ -57,7 +57,9 @@ import {
   Palette,
   Mic,
   MicOff,
-  Paperclip
+  Paperclip,
+  Radio,
+  Monitor
 } from 'lucide-react';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberConfirmModal } from '../components/CyberConfirmModal';
@@ -70,9 +72,11 @@ import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { useAuth } from '../context/AuthContext';
+import { useBroadcast } from '../context/BroadcastContext';
 
 const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const { logout } = useAuth();
+  const broadcast = useBroadcast();
   const [activeNav, setActiveNav] = useState('Tableau de Bord');
   const [shopSubTab, setShopSubTab] = useState('revenue'); // revenue, products, stocks, categories, orders
   const [loading, setLoading] = useState(true);
@@ -419,6 +423,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     matchDate: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
     format: 'BO3',
     status: 'upcoming',
+    broadcastMode: 'external',
     streamUrl: 'https://www.twitch.tv/darkw0lfteam',
     scoreDWT: 0,
     scoreOpponent: 0
@@ -615,6 +620,21 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     const interval = setInterval(updatePreviewTimer, 1000);
     return () => clearInterval(interval);
   }, [countdownFormData.targetDate, activeCountdown?.targetDate]);
+
+  useEffect(() => {
+    const onMatchesUpdated = () => refreshMatchesOnly();
+    const onBroadcastToast = (e) => {
+      if (e.detail?.text) {
+        showToast(e.detail.text, e.detail.type || 'info');
+      }
+    };
+    window.addEventListener('dwt_matches_updated', onMatchesUpdated);
+    window.addEventListener('dwt_broadcast_toast', onBroadcastToast);
+    return () => {
+      window.removeEventListener('dwt_matches_updated', onMatchesUpdated);
+      window.removeEventListener('dwt_broadcast_toast', onBroadcastToast);
+    };
+  }, []);
 
   useEffect(() => {
     fetchAllData();
@@ -1680,7 +1700,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       matchDate: new Date().toISOString().slice(0, 16),
       format: 'BO3',
       status: 'upcoming',
-      streamUrl: 'https://www.twitch.tv/darkw0lfteam',
+      broadcastMode: 'native',
+      streamUrl: '',
       scoreDWT: 0,
       scoreOpponent: 0
     });
@@ -1689,6 +1710,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
   const handleOpenBroadcastMatch = (match) => {
     setEditingMatch(match);
+    const inferredMode =
+      match.broadcastMode ||
+      ((match.streamUrl || '').includes('/uploads/') || !match.streamUrl ? 'native' : 'external');
     setMatchFormData({
       tournamentName: match.tournamentName || 'Tournoi Officiel DWT',
       game: match.game || 'Valorant',
@@ -1696,6 +1720,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       matchDate: match.matchDate ? new Date(match.matchDate).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
       format: match.format || 'BO3',
       status: match.status || 'live',
+      broadcastMode: inferredMode,
       streamUrl: match.streamUrl || 'https://www.twitch.tv/darkw0lfteam',
       scoreDWT: match.scoreDWT ?? 0,
       scoreOpponent: match.scoreOpponent ?? 0
@@ -1708,20 +1733,33 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     try {
       const payload = {
         ...matchFormData,
+        streamUrl:
+          matchFormData.broadcastMode === 'native' && (!matchFormData.streamUrl || matchFormData.streamUrl.includes('twitch.tv'))
+            ? ''
+            : matchFormData.streamUrl,
         scoreDWT: Number(matchFormData.scoreDWT || 0),
         scoreOpponent: Number(matchFormData.scoreOpponent || 0)
       };
 
+      let savedMatch = null;
       if (editingMatch) {
-        await API.put(`/matches/${editingMatch._id}`, payload);
-        showToast('Match et diffusion mis à jour avec succès ! ', 'success');
+        const res = await API.put(`/matches/${editingMatch._id}`, payload);
+        savedMatch = res.data?.match;
+        showToast('Match et configuration de diffusion mis à jour avec succès', 'success');
       } else {
-        await API.post('/matches', payload);
-        showToast('Match programmé avec succès ! ', 'success');
+        const res = await API.post('/matches', payload);
+        savedMatch = res.data?.match;
+        showToast('Match programmé avec succès', 'success');
       }
       setShowMatchModal(false);
       setEditingMatch(null);
-      fetchAllData();
+      await refreshMatchesOnly();
+      window.dispatchEvent(new Event('dwt_matches_updated'));
+
+      // Si l'admin choisit son propre diffuseur et lance en direct, ouvrir immédiatement le Studio Direct
+      if (payload.broadcastMode === 'native' && payload.status === 'live' && savedMatch) {
+        broadcast?.openStudio(savedMatch);
+      }
     } catch (err) {
       showToast(err.response?.data?.message || 'Erreur lors de l\'enregistrement du match', 'error');
     }
@@ -6075,22 +6113,50 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                       </div>
 
                       {/* Action buttons */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
-                          onClick={() => handleToggleMatchLive(m)}
+                          onClick={() => broadcast?.openStudio(m)}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: '800',
+                            cursor: 'pointer',
+                            background: 'rgba(230,0,0,0.18)',
+                            border: '1px solid #e60000',
+                            color: '#ff4d4d',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px'
+                          }}
+                          title="Diffuser directement avec le propre studio DWT (capture écran + auto highlights)"
+                        >
+                          <Radio size={12} />
+                          <span>Mon Diffuseur Live</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (m.broadcastMode === 'native' && !isLive) {
+                              broadcast?.openStudio(m);
+                            } else {
+                              handleToggleMatchLive(m);
+                            }
+                          }}
                           style={{
                             padding: '6px 12px',
                             borderRadius: '6px',
                             fontSize: '11px',
                             fontWeight: '800',
                             cursor: 'pointer',
-                            background: isLive ? 'rgba(34,197,94,0.15)' : 'rgba(230,0,0,0.15)',
-                            border: isLive ? '1px solid #22c55e' : '1px solid #e60000',
-                            color: isLive ? '#22c55e' : '#ff4d4d'
+                            background: isLive ? 'rgba(34,197,94,0.15)' : 'rgba(56,189,248,0.12)',
+                            border: isLive ? '1px solid #22c55e' : '1px solid #38bdf8',
+                            color: isLive ? '#22c55e' : '#38bdf8'
                           }}
                         >
-                          {isLive ? 'Arrêter Live' : ' Lancer Live'}
+                          {isLive ? 'Terminer Live' : 'Passer Live'}
                         </button>
 
                         <button 
@@ -8628,58 +8694,108 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
               </div>
 
               <div className="dash-form-group">
-                <label className="dash-form-label">Lien du Flux Vidéo Stream (Twitch, YouTube, Kick) </label>
-                <input 
-                  type="text" 
-                  className="dash-form-input" 
-                  value={matchFormData.streamUrl}
-                  onChange={(e) => setMatchFormData({ ...matchFormData, streamUrl: e.target.value })}
-                  placeholder="https://www.twitch.tv/darkw0lfteam ou chaîne twitch (ex: valorant, eslcs)" 
-                />
-                
-                {/* Boutons d'accès rapide aux flux esport officiels */}
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
-                  <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '700' }}>Flux Rapides :</span>
+                <label className="dash-form-label">Source de Diffusion du Match (Diffuseur) *</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
                   <button
                     type="button"
-                    onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/darkw0lfteam' })}
-                    style={{ background: 'rgba(145, 70, 255, 0.2)', border: '1px solid #9146FF', color: '#c084fc', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                    onClick={() => setMatchFormData({ ...matchFormData, broadcastMode: 'native' })}
+                    style={{
+                      padding: '12px',
+                      borderRadius: '8px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      background: matchFormData.broadcastMode === 'native' ? 'rgba(230,0,0,0.18)' : '#090d16',
+                      border: matchFormData.broadcastMode === 'native' ? '1px solid #e60000' : '1px solid rgba(255,255,255,0.1)',
+                      color: '#fff'
+                    }}
                   >
-                     Twitch DWT Officiel
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '800', color: matchFormData.broadcastMode === 'native' ? '#ff4d4d' : '#fff' }}>
+                      <Monitor size={14} />
+                      <span>Mon Propre Diffuseur (DWT)</span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px', lineHeight: 1.4 }}>
+                      Capture directe depuis le site (sans app externe), enregistrement auto et création de highlights.
+                    </div>
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/valorant' })}
-                    style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                    onClick={() => setMatchFormData({ ...matchFormData, broadcastMode: 'external' })}
+                    style={{
+                      padding: '12px',
+                      borderRadius: '8px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      background: matchFormData.broadcastMode === 'external' ? 'rgba(56,189,248,0.15)' : '#090d16',
+                      border: matchFormData.broadcastMode === 'external' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
+                      color: '#fff'
+                    }}
                   >
-                    Twitch Valorant
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/eslcs' })}
-                    style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
-                  >
-                    Twitch CS2 (ESL)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/riotgames' })}
-                    style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
-                  >
-                    Twitch LoL (Riot)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/rocketleague' })}
-                    style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
-                  >
-                    Twitch Rocket League
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '800', color: matchFormData.broadcastMode === 'external' ? '#38bdf8' : '#fff' }}>
+                      <Radio size={14} />
+                      <span>Diffuseur Externe (Twitch / Kick)</span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px', lineHeight: 1.4 }}>
+                      Intégration d'une chaîne Twitch, Kick ou YouTube Live déjà configurée.
+                    </div>
                   </button>
                 </div>
 
-                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>
-                  Les spectateurs pourront regarder ce stream en direct en cliquant sur le match sur le site !
-                </div>
+                {matchFormData.broadcastMode === 'native' ? (
+                  <div style={{ background: 'rgba(230,0,0,0.08)', border: '1px solid rgba(230,0,0,0.3)', borderRadius: '8px', padding: '12px', fontSize: '12px', color: '#cbd5e1', lineHeight: 1.5 }}>
+                    Avec <strong>Mon Propre Diffuseur</strong>, lancez votre live directement depuis la fiche du match (ou passez le statut sur « EN DIRECT » ci-dessus) : vous pourrez naviguer librement sur tout le site en tant que visiteur pendant la diffusion.
+                  </div>
+                ) : (
+                  <>
+                    <label className="dash-form-label">Lien du Flux Vidéo Externe (Twitch, Kick, YouTube)</label>
+                    <input 
+                      type="text" 
+                      className="dash-form-input" 
+                      value={matchFormData.streamUrl}
+                      onChange={(e) => setMatchFormData({ ...matchFormData, streamUrl: e.target.value })}
+                      placeholder="https://www.twitch.tv/... ou https://kick.com/..." 
+                    />
+                    
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '700' }}>Flux Rapides :</span>
+                      <button
+                        type="button"
+                        onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/darkw0lfteam' })}
+                        style={{ background: 'rgba(145, 70, 255, 0.2)', border: '1px solid #9146FF', color: '#c084fc', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                      >
+                        Twitch DWT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://kick.com/darkwolfteam' })}
+                        style={{ background: 'rgba(83, 252, 24, 0.14)', border: '1px solid #53fc18', color: '#53fc18', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                      >
+                        Kick DWT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/valorant' })}
+                        style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                      >
+                        Twitch Valorant
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/eslcs' })}
+                        style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                      >
+                        Twitch CS2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMatchFormData({ ...matchFormData, streamUrl: 'https://www.twitch.tv/riotgames' })}
+                        style={{ background: '#131b2c', border: '1px solid #1e293b', color: '#38bdf8', fontSize: '11px', padding: '3px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                      >
+                        Twitch LoL
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>

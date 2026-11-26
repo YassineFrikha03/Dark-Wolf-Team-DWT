@@ -46,6 +46,11 @@ const matchSchema = new mongoose.Schema(
       type: String,
       default: 'https://www.twitch.tv/darkw0lfteam'
     },
+    broadcastMode: {
+      type: String,
+      enum: ['native', 'external'],
+      default: 'external'
+    },
     vodUrl: {
       type: String,
       default: ''
