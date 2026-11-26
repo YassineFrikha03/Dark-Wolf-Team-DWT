@@ -51,11 +51,37 @@ class ErrorBoundary extends React.Component {
             color: '#94a3b8',
             maxWidth: '500px',
             lineHeight: '1.6',
-            marginBottom: '28px',
+            marginBottom: '20px',
             fontFamily: 'system-ui, -apple-system, sans-serif'
           }}>
             L'affichage a rencontré un problème inattendu. Cliquez ci-dessous pour actualiser la plateforme Dark Wolf Team.
           </p>
+          {this.state.error && (
+            <div style={{
+              margin: '0 auto 24px',
+              maxWidth: '850px',
+              width: '90%',
+              background: '#0d101a',
+              border: '1px solid #e60000',
+              borderRadius: '8px',
+              padding: '16px',
+              color: '#ff6666',
+              fontSize: '12px',
+              textAlign: 'left',
+              fontFamily: 'monospace',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              maxHeight: '260px',
+              overflowY: 'auto'
+            }}>
+              <div style={{ fontWeight: 'bold', marginBottom: '8px', color: '#ff4d4d' }}>
+                {this.state.error.name}: {this.state.error.message}
+              </div>
+              <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                {this.state.error.stack}
+              </div>
+            </div>
+          )}
           <button
             onClick={this.handleReload}
             style={{

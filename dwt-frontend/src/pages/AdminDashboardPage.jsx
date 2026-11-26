@@ -66,6 +66,7 @@ import CustomGearAdminSection from '../components/CustomGearAdminSection';
 import SponsorsAdminSection from '../components/SponsorsAdminSection';
 import CustomizerModal from '../customizer/CustomizerModal';
 import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
+import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { useAuth } from '../context/AuthContext';
@@ -6123,12 +6124,14 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
           {/* TAB: ANALYSES & HIGHLIGHTS */}
           {activeNav === 'Analyses & Highlights' && (
-            <MatchHighlightsAdminSection
-              matches={matches}
-              onRefreshMatches={fetchAllData}
-              showToast={showToast}
-              openConfirm={openConfirm}
-            />
+            <SectionErrorBoundary sectionName="Analyses & Highlights" onReset={fetchAllData}>
+              <MatchHighlightsAdminSection
+                matches={matches}
+                onRefreshMatches={fetchAllData}
+                showToast={showToast}
+                openConfirm={openConfirm}
+              />
+            </SectionErrorBoundary>
           )}
 
           {/* TAB 6: ACTUALITES */}

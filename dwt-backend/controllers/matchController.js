@@ -487,6 +487,48 @@ const generateMatchAnalysis = async (req, res, next) => {
           }
         ];
       }
+    } else if (preset.type === 'moba') {
+      keyEvents = [
+        {
+          time: '14e minute',
+          title: `Premier Sang au Dragon Océan par ${mvpPlayerName}`,
+          description: `Embuscade chirurgicale dans la rivière sécurisant le premier objectif neutre majeur face à ${opponentName}.`,
+          type: 'first_blood'
+        },
+        {
+          time: '28e minute',
+          title: `Vol magistral du Baron Nashor par la Dark Wolf Team`,
+          description: `Smite millimétré de ${mvpPlayerName} sous les yeux des 5 joueurs de ${opponentName}, inversant totalement la dynamique de la partie.`,
+          type: 'objective'
+        },
+        {
+          time: '35e minute',
+          title: `Teamfight décisif à l'Elder Dragon et push Nexus`,
+          description: `Engagement parfait en 5v5 de ${dwtRosterNames[1] || mvpPlayerName} suivi d'un massacre collectif scellant la victoire.`,
+          type: 'teamfight'
+        }
+      ];
+    } else if (preset.type === 'rocket') {
+      keyEvents = [
+        {
+          time: '01:45',
+          title: `Sauvetage miraculeux sur la ligne de but`,
+          description: `Détente aérienne acrobatique de ${mvpPlayerName} repoussant le tir adverse au ras de la lucarne.`,
+          type: 'save'
+        },
+        {
+          time: '03:12',
+          title: `Double-tap aérien foudroyant de ${mvpPlayerName}`,
+          description: `Envol depuis le mur et remise instantanée sous la barre face à la défense de ${opponentName}.`,
+          type: 'goal'
+        },
+        {
+          time: '04:58',
+          title: `Contre-attaque éclair et frappe en lucarne`,
+          description: `Passe aérienne millimétrée de ${dwtRosterNames[1] || mvpPlayerName} conclue en pleine extension.`,
+          type: 'assist'
+        }
+      ];
     } else {
       keyEvents = [
         {
@@ -619,19 +661,19 @@ const generateMatchAnalysis = async (req, res, next) => {
           }
         ];
       }
-    } else {
+    } else if (preset.type === 'moba') {
       highlights = [
         {
           highlightId: `hl_${match._id}_1`,
-          title: `Action décisive de ${mvpPlayerName} sur ${roundsOrMaps[0]?.mapName || 'la carte 1'} face à ${opponentName}`,
-          description: `Performance individuelle de premier ordre sous haute intensité permettant à la Dark Wolf Team de prendre l'avantage.`,
-          duration: '00:48',
+          title: `Vol magistral du Baron Nashor à la 28e minute face à ${opponentName}`,
+          description: `Smite héroïque de ${mvpPlayerName} en infériorité numérique, retournant complètement le cours de la partie en faveur de Dark Wolf Team.`,
+          duration: '00:54',
           videoUrl: baseVideoUrl,
           thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Manche 11 - 18:24',
+          clipTimestamp: '28e minute - 18:20',
           player: mvpPlayerName,
-          impactScore: 98,
-          category: 'Action Clé',
+          impactScore: 99,
+          category: 'Objectif Majeur',
           isPublishedToVideos: false,
           isPublishedToNews: false,
           isPublishedToYoutube: false,
@@ -639,15 +681,15 @@ const generateMatchAnalysis = async (req, res, next) => {
         },
         {
           highlightId: `hl_${match._id}_2`,
-          title: `Assaut coordonné et verrouillage de zone par ${dwtRosterNames[1] || mvpPlayerName}`,
-          description: `Exécution tactique parfaite repoussant l'offensive de ${opponentName} et sécurisant l'avantage économique.`,
-          duration: '01:06',
+          title: `Quadra Kill d'anthologie de ${mvpPlayerName} en teamfight 5v5 à l'Elder Dragon`,
+          description: `Placement chirurgical et enchaînement dévastateur anéantissant l'escouade de ${opponentName} au dragon ancestral.`,
+          duration: '01:05',
           videoUrl: baseVideoUrl,
           thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Manche 18 - 31:40',
-          player: dwtRosterNames[1] || mvpPlayerName,
-          impactScore: 95,
-          category: 'Action Collective',
+          clipTimestamp: '33e minute - 23:45',
+          player: mvpPlayerName,
+          impactScore: 97,
+          category: 'Teamfight Décisif',
           isPublishedToVideos: false,
           isPublishedToNews: false,
           isPublishedToYoutube: false,
@@ -655,15 +697,117 @@ const generateMatchAnalysis = async (req, res, next) => {
         },
         {
           highlightId: `hl_${match._id}_3`,
-          title: `Prise d'objectif décisive par ${dwtRosterNames[2] || mvpPlayerName} en fin de partie`,
-          description: `Maîtrise du timing et communication chirurgicale pour concrétiser le match face à ${opponentName}.`,
+          title: `Défense héroïque de la base 2v4 et contre-attaque victorieuse vers le Nexus`,
+          description: `Temporisation exemplaire sous les tourelles de Nexus par ${dwtRosterNames[1] || mvpPlayerName} ouvrant la voie au rush final.`,
+          duration: '00:46',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: '37e minute - 29:10',
+          player: dwtRosterNames[1] || mvpPlayerName,
+          impactScore: 92,
+          category: 'Action Collective',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        }
+      ];
+    } else if (preset.type === 'rocket') {
+      highlights = [
+        {
+          highlightId: `hl_${match._id}_1`,
+          title: `Double-tap aérien spectaculaire de ${mvpPlayerName} sous la lucarne de ${opponentName}`,
+          description: `Lecture de trajectoire parfaite au mur et reprise instantanée dans la lucarne opposée.`,
+          duration: '00:32',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: '02:45',
+          player: mvpPlayerName,
+          impactScore: 98,
+          category: 'But Aérien',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        },
+        {
+          highlightId: `hl_${match._id}_2`,
+          title: `Sauvetage acrobatique sur la ligne préservant le score face à ${opponentName}`,
+          description: `Pinch défensif in extremis détournant un tir cadré à 110 km/h.`,
+          duration: '00:28',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: '04:10',
+          player: dwtRosterNames[1] || mvpPlayerName,
+          impactScore: 94,
+          category: 'Arrêt Sauveur',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        },
+        {
+          highlightId: `hl_${match._id}_3`,
+          title: `Golden Goal en prolongation offrant la victoire à Dark Wolf Team`,
+          description: `Passe aérienne au cordeau et reprise au premier poteau scellant le match.`,
+          duration: '00:35',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: 'Overtime +01:15',
+          player: dwtRosterNames[2] || mvpPlayerName,
+          impactScore: 96,
+          category: 'But Décisif',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        }
+      ];
+    } else {
+      highlights = [
+        {
+          highlightId: `hl_${match._id}_1`,
+          title: `Clutch 1v3 sous haute tension de ${mvpPlayerName} sur ${roundsOrMaps[0]?.mapName || 'la carte 1'}`,
+          description: `Sang-froid exceptionnel et précision chirurgicale pour éliminer les trois derniers joueurs de ${opponentName}.`,
+          duration: '00:48',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: 'Manche 11 - 18:24',
+          player: mvpPlayerName,
+          impactScore: 98,
+          category: 'Clutch',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        },
+        {
+          highlightId: `hl_${match._id}_2`,
+          title: `Ace au fusil de précision et verrouillage de zone par ${dwtRosterNames[1] || mvpPlayerName}`,
+          description: `Série d'éliminations instantanées stoppant net l'assaut adverse et garantissant l'avantage économique.`,
+          duration: '01:06',
+          videoUrl: baseVideoUrl,
+          thumbnailUrl: baseThumbnail,
+          clipTimestamp: 'Manche 18 - 31:40',
+          player: dwtRosterNames[1] || mvpPlayerName,
+          impactScore: 95,
+          category: 'Ace',
+          isPublishedToVideos: false,
+          isPublishedToNews: false,
+          isPublishedToYoutube: false,
+          youtubeUrl: 'https://www.youtube.com/channel/UCx6PyaJrasNzPAZeV2cE1SQ'
+        },
+        {
+          highlightId: `hl_${match._id}_3`,
+          title: `Retake collectif et désamorçage in extremis face à ${opponentName}`,
+          description: `Coordination exemplaire et timing millimétré pour reprendre le site et neutraliser la menace.`,
           duration: '00:54',
           videoUrl: baseVideoUrl,
           thumbnailUrl: baseThumbnail,
-          clipTimestamp: 'Prolongation - 42:15',
+          clipTimestamp: 'Manche 22 - 38:50',
           player: dwtRosterNames[2] || mvpPlayerName,
           impactScore: 92,
-          category: 'Play of the Match',
+          category: 'Action Collective',
           isPublishedToVideos: false,
           isPublishedToNews: false,
           isPublishedToYoutube: false,
