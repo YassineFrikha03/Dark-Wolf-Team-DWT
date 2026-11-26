@@ -95,6 +95,23 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     };
   }, [isOpen, match?._id]);
 
+  // Écouter la fin du stream en direct pour charger immédiatement le replay + highlights créés
+  useEffect(() => {
+    if (!isOpen || !match?._id || typeof BroadcastChannel === 'undefined') return;
+    const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
+    bc.onmessage = (event) => {
+      if (event.data?.type === 'LIVE_ENDED') {
+        API.get(`/matches/${match._id}/analysis`)
+          .then((res) => {
+            if (res.data?.analysis) setAnalysisData(res.data.analysis);
+            if (res.data?.match?.mvpVoting) setMvpVotingData(res.data.match.mvpVoting);
+          })
+          .catch(() => {});
+      }
+    };
+    return () => bc.close();
+  }, [isOpen, match?._id]);
+
   if (!isOpen || !match) return null;
 
   const isLive = match.status === 'live' || match.isLive;

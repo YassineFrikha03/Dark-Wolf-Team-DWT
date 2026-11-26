@@ -142,7 +142,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     setIsBroadcasting(false);
   };
 
-  // Lancer la diffusion en direct sur le site
+  // Lancer la diffusion en direct sur le site (avec écriture temps réel sur le serveur)
   const startLiveBroadcast = async () => {
     if (!mediaStreamRef.current) {
       await startCapture();
@@ -153,6 +153,9 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     try {
       recordedChunksRef.current = [];
 
+      // Initialiser le fichier flux live sur le serveur et passer le match en statut LIVE
+      await API.post(`/matches/${match._id}/live-start`);
+
       const options = { mimeType: 'video/webm;codecs=vp9,opus' };
       if (!MediaRecorder.isTypeSupported(options.mimeType)) {
         options.mimeType = 'video/webm';
@@ -161,28 +164,34 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
       const recorder = new MediaRecorder(mediaStreamRef.current, options);
       mediaRecorderRef.current = recorder;
 
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          recordedChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.start(3000); // Découpage toutes les 3 secondes
-      setIsBroadcasting(true);
-
-      // Notifier le backend que le match est en direct natif
-      await API.put(`/matches/${match._id}`, {
-        status: 'live',
-        streamUrl: `/uploads/live-match-${match._id}.webm`
-      });
-
-      // Synchroniser avec les onglets spectateurs
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
+      const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`dwt_match_stream_${match._id}`) : null;
+      if (bc) {
         bc.postMessage({ type: 'LIVE_STARTED', matchId: match._id });
       }
 
-      showToast?.('Diffusion DIRECTE active ! Les spectateurs sur le site reçoivent le flux.', 'success');
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordedChunksRef.current.push(event.data);
+
+          // Envoyer le segment en direct au serveur pour les spectateurs
+          const chunkFd = new FormData();
+          chunkFd.append('chunk', event.data, 'chunk.webm');
+          API.post(`/matches/${match._id}/live-chunk`, chunkFd, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+          }).catch(() => {});
+
+          if (bc) {
+            event.data.arrayBuffer().then((buf) => {
+              bc.postMessage({ type: 'LIVE_CHUNK', buffer: buf });
+            }).catch(() => {});
+          }
+        }
+      };
+
+      recorder.start(2000); // Segment temps réel toutes les 2 secondes
+      setIsBroadcasting(true);
+
+      showToast?.('Match publié EN DIRECT sur le site ! Enregistrement et diffusion actifs.', 'success');
       onMatchUpdated?.();
     } catch (err) {
       console.error('Erreur démarrage recorder :', err);
@@ -190,7 +199,7 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     }
   };
 
-  // Arrêter la diffusion et sauvegarder la vidéo directement sur le serveur
+  // Arrêter la diffusion, enregistrer le match et générer automatiquement les highlights Broadcast
   const stopBroadcastAndSave = async () => {
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== 'inactive') {
@@ -207,52 +216,47 @@ const NativeBroadcasterModal = ({ match, isOpen, onClose, onMatchUpdated, showTo
     stopCapture();
     setIsBroadcasting(false);
 
-    const chunks = recordedChunksRef.current;
-    if (chunks.length === 0) {
-      showToast?.('Diffusion terminée', 'info');
-      return;
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
+      bc.postMessage({ type: 'LIVE_ENDED', matchId: match._id });
+      bc.close();
     }
 
+    const chunks = recordedChunksRef.current;
+    const recordedDurationSeconds = Math.max(elapsedTime, 1);
+
     try {
-      showToast?.('Enregistrement de la vidéo du match et génération des 2 à 3 highlights...', 'info');
+      showToast?.('Fin du match live : enregistrement et création automatique des highlights...', 'info');
       setIsUploading(true);
 
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      const formData = new FormData();
-      formData.append('file', blob, `match-vod-${match._id}-${Date.now()}.webm`);
+      let uploadedVodUrl = '';
+      if (chunks.length > 0) {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const formData = new FormData();
+        formData.append('file', blob, `match-vod-${match._id}-${Date.now()}.webm`);
 
-      const res = await API.post('/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (progressEvent) => {
-          const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
-          setUploadProgress(percent);
-        }
-      });
+        const uploadRes = await API.post('/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          onUploadProgress: (progressEvent) => {
+            const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
+            setUploadProgress(percent);
+          }
+        });
+        uploadedVodUrl = uploadRes.data?.path || uploadRes.data?.url || '';
+      }
 
-      const vodUrl = res.data?.path || res.data?.url;
-      const recordedDurationSeconds = Math.max(elapsedTime, 1);
-
-      // Mettre à jour le match comme terminé avec VOD enregistrée et durée réelle
-      await API.put(`/matches/${match._id}`, {
-        status: 'finished',
-        streamUrl: vodUrl,
-        vodUrl: vodUrl,
-        isRecorded: true,
-        recordingDuration: recordedDurationSeconds,
-        recordedAt: new Date().toISOString()
-      });
-
-      // Générer automatiquement 2 à 3 highlights découpés selon la durée réelle du match
-      await API.post(`/matches/${match._id}/analyze`, {
+      // Finaliser le match, sauvegarder la VOD et générer automatiquement les highlights style Broadcast prêts à publier
+      await API.post(`/matches/${match._id}/live-finish`, {
+        vodUrl: uploadedVodUrl,
         recordingDuration: recordedDurationSeconds
-      }).catch(() => {});
+      });
 
-      showToast?.('Match enregistré avec succès ! 2 à 3 highlights créés dans son espace.', 'success');
+      showToast?.('Match enregistré et highlights Broadcast générés ! Prêts à être publiés.', 'success');
       onMatchUpdated?.();
       onClose();
     } catch (err) {
       console.error('Erreur sauvegarde VOD :', err);
-      showToast?.('Erreur lors de la sauvegarde de la VOD sur le serveur', 'error');
+      showToast?.('Erreur lors de la sauvegarde du match et de la création des highlights', 'error');
     } finally {
       setIsUploading(false);
       setUploadProgress(0);

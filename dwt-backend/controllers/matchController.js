@@ -1,11 +1,16 @@
+const fs = require('fs');
+const path = require('path');
 const Match = require('../models/Match');
 const Player = require('../models/Player');
 const Video = require('../models/Video');
 const News = require('../models/News');
 const {
+  UPLOADS_DIR,
   resolveLocalUploadPath,
   getExactVideoDurationSeconds,
-  cutHighlightClip
+  detectScenePeakTimestamps,
+  cutHighlightClip,
+  concatHighlightClips
 } = require('../utils/videoHighlights');
 
 // @desc    Obtenir tous les matchs avec filtres (statut, jeu)
@@ -260,12 +265,16 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   const opponentName = match.opponent || 'Adversaire';
   const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
 
-  // Vérifier s'il existe une vidéo réelle enregistrée/téléversée pour ce match afin d'en mesurer la vraie durée
+  // Vérifier s'il existe une vidéo réelle enregistrée/téléversée pour ce match afin d'en mesurer la vraie durée et les temps forts
   const rawBaseVideoUrl = (match.vodUrl || match.streamUrl || '').split('#')[0];
   const localVideoPath = resolveLocalUploadPath(rawBaseVideoUrl);
   let exactProbedDuration = 0;
+  let scenePeaks = [];
   if (localVideoPath) {
-    exactProbedDuration = await getExactVideoDurationSeconds(localVideoPath);
+    [exactProbedDuration, scenePeaks] = await Promise.all([
+      getExactVideoDurationSeconds(localVideoPath),
+      detectScenePeakTimestamps(localVideoPath)
+    ]);
   }
 
   // Si un fichier vidéo réel est présent sur le serveur, sa vraie durée prime sur toute valeur estimée
@@ -278,12 +287,26 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   const requestedCount = totalDurationSec < 5 ? 2 : Number(options.highlightCount) === 2 ? 2 : 3;
   const phaseLabels = requestedCount === 2
     ? ['1ère Période', '2ème Période']
-    : ['Début de match', 'Coeur du match', 'Fin de match'];
+    : ['Temps Fort 1 (Début)', 'Temps Fort 2 (Action Clé)', 'Temps Fort 3 (Fin / Money Time)'];
 
   const segments = [];
+  // Si des changements de scène importants ont été détectés sur une vidéo longue (>= 30s), centrer les fenêtres sur les pics d'action réels
+  const usablePeaks = scenePeaks.filter((t, idx) => idx === 0 || t - scenePeaks[idx - 1] >= Math.max(4, totalDurationSec / 6));
+  const useSmartPeaks = totalDurationSec >= 30 && usablePeaks.length >= requestedCount;
+  const clipTargetLen = useSmartPeaks ? Math.min(300, Math.max(10, Math.round(totalDurationSec / requestedCount))) : 0;
+
   for (let i = 0; i < requestedCount; i++) {
-    const startSec = Math.round((totalDurationSec * i) / requestedCount);
-    const endSec = Math.round((totalDurationSec * (i + 1)) / requestedCount);
+    let startSec;
+    let endSec;
+    if (useSmartPeaks) {
+      const peakIdx = Math.min(usablePeaks.length - 1, Math.floor((i * usablePeaks.length) / requestedCount));
+      const center = usablePeaks[peakIdx];
+      startSec = Math.max(0, Math.round(center - clipTargetLen / 3));
+      endSec = Math.min(totalDurationSec, startSec + clipTargetLen);
+    } else {
+      startSec = Math.round((totalDurationSec * i) / requestedCount);
+      endSec = Math.round((totalDurationSec * (i + 1)) / requestedCount);
+    }
     const segDurationSec = Math.max(1, endSec - startSec);
     segments.push({
       startSeconds: startSec,
@@ -615,17 +638,29 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     const isDirectStreamOrFile =
       rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
-    // Découpage réel sur disque en extraits MP4 indépendants lorsque la vidéo source existe localement
+    // Découpage réel sur disque en extraits MP4 indépendants avec habillage Broadcast Esport DWT
     const cutTimestampSuffix = Date.now();
+    const hudOverlayText = `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`;
     const cutUrls = await Promise.all(
       segments.map((seg, idx) => {
         if (!localVideoPath) return Promise.resolve(null);
         const clipFileName = `hl_${match._id}_${idx + 1}_${cutTimestampSuffix}.mp4`;
-        return cutHighlightClip(localVideoPath, seg.startSeconds, seg.durationSec, clipFileName);
+        return cutHighlightClip(localVideoPath, seg.startSeconds, seg.durationSec, clipFileName, {
+          overlayText: hudOverlayText
+        });
       })
     );
 
+    // Si plusieurs extraits sont découpés sur un vrai match (>= 9s), créer aussi un montage Best-Of complet
+    let montageUrl = null;
+    const validCutUrls = cutUrls.filter(Boolean);
+    if (localVideoPath && totalDurationSec >= 9 && validCutUrls.length >= 2) {
+      const montageFileName = `hl_${match._id}_bestof_${cutTimestampSuffix}.mp4`;
+      montageUrl = await concatHighlightClips(validCutUrls, montageFileName);
+    }
+
     const buildSegmentVideoUrl = (seg, idx) => {
+      if (idx === 0 && montageUrl) return montageUrl;
       if (cutUrls[idx]) return cutUrls[idx];
       if (!rawBaseVideoUrl) return '';
       if (isDirectStreamOrFile) {
@@ -633,6 +668,10 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       }
       return rawBaseVideoUrl;
     };
+
+    const tourLabel = (match.tournamentName || 'DWT TOURNAMENT').toUpperCase();
+    const gameLabel = (match.game || 'ESPORT').toUpperCase();
+    const matchHeaderTitle = `HIGHLIGHTS | ${tourLabel} : DWT (${realScoreDWT}) VS (${realScoreOpp}) ${opponentName.toUpperCase()} | ${gameLabel}`;
 
     const matchDateStr = match.matchDate
       ? new Date(match.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -643,95 +682,77 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       if (realScoreDWT === 0 && realScoreOpp === 0) {
         highlightTemplates = [
           {
-            title: `Temps forts ${segments[0].clipTimestamp} : Ouverture & Clean Sheet vs ${opponentName}`,
-            description: `Entame solide face à ${opponentName} (${realScoreDWT}-${realScoreOpp}${matchDateStr ? ` le ${matchDateStr}` : ''}) avec maîtrise du bloc défensif par ${dwtRosterNames[0]}.`,
+            title: montageUrl
+              ? `${matchHeaderTitle} (Best-Of Complet)`
+              : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
+            description: `Actions marquantes et Clean Sheet 0-0 face à ${opponentName}${matchDateStr ? ` le ${matchDateStr}` : ''} avec ${dwtRosterNames[0]}.`,
             player: dwtRosterNames[0],
-            impactScore: 95,
-            category: 'Clean Sheet'
+            impactScore: 97,
+            category: 'Broadcast Highlights'
           },
           {
-            title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Occasions franches et duels clés`,
-            description: `Séquence intense de jeu au milieu de terrain et percussion offensive de ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
+            title: `Occasions Franches & Duels Clés : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
+            description: `Séquence intense et occasions offensives de ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
             player: dwtRosterNames[1] || dwtRosterNames[0],
-            impactScore: 93,
+            impactScore: 94,
             category: 'Occasion Clé'
           },
           {
-            title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Fin de match & Arrêts décisifs`,
-            description: `Dernières minutes sous haute tension préservant le score de parité 0-0 jusqu'au coup de sifflet final.`,
+            title: `Temps Additionnel & Arrêts Décisifs : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
+            description: `Fin de rencontre et solidarité défensive préservant le match nul 0-0 face à ${opponentName}.`,
             player: dwtRosterNames[2] || dwtRosterNames[0],
-            impactScore: 97,
+            impactScore: 95,
             category: 'Arrêt Décisif'
           }
         ];
       } else {
         highlightTemplates = [
           {
-            title: `Temps forts ${segments[0].clipTimestamp} : Entame offensive DWT vs ${opponentName}`,
-            description: `Actions clés et percussion offensive menées par ${dwtRosterNames[0]} (Score final : ${realScoreDWT}-${realScoreOpp}).`,
+            title: montageUrl
+              ? `${matchHeaderTitle} (Résumé Complet)`
+              : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
+            description: `Meilleurs moments, buts et occasions décisives de DWT face à ${opponentName} (Score : ${realScoreDWT}-${realScoreOpp}).`,
             player: dwtRosterNames[0],
-            impactScore: 96,
-            category: 'Action Offensive'
+            impactScore: 98,
+            category: 'Broadcast Highlights'
           },
           {
-            title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Construction & Occasion décisive`,
+            title: `Construction & Occasion Décisive : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
             description: `Combinaisons collectives de ${dwtRosterNames[1] || dwtRosterNames[0]} face au bloc de ${opponentName}.`,
             player: dwtRosterNames[1] || dwtRosterNames[0],
             impactScore: 94,
             category: 'Action Collective'
           },
           {
-            title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Money Time & Consolidation du score`,
-            description: `Gestion des dernières minutes face à ${opponentName} jusqu'au score final (${realScoreDWT}-${realScoreOpp}).`,
+            title: `Money Time & Clôture du Match : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
+            description: `Séquence de fin de match scellant le score final (${realScoreDWT}-${realScoreOpp}) face à ${opponentName}.`,
             player: dwtRosterNames[2] || dwtRosterNames[0],
             impactScore: 95,
             category: 'Money Time'
           }
         ];
       }
-    } else if (preset.type === 'moba') {
-      highlightTemplates = [
-        {
-          title: `Temps forts ${segments[0].clipTimestamp} : Phase de lanes & Premiers objectifs`,
-          description: `Début de partie face à ${opponentName} en ${match.game} (${realScoreDWT}-${realScoreOpp}) mené par ${dwtRosterNames[0]}.`,
-          player: dwtRosterNames[0],
-          impactScore: 95,
-          category: 'Early Game'
-        },
-        {
-          title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Contrôle d'objectifs & Teamfights`,
-          description: `Rotations et combats d'équipe décisifs orchestrés par ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
-          player: dwtRosterNames[1] || dwtRosterNames[0],
-          impactScore: 97,
-          category: 'Teamfight 5v5'
-        },
-        {
-          title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Push final & Clôture`,
-          description: `Séquence finale sur la Faille de l'Invocateur concluant cette confrontation face à ${opponentName}.`,
-          player: dwtRosterNames[2] || dwtRosterNames[0],
-          impactScore: 93,
-          category: 'Fin de Partie'
-        }
-      ];
     } else {
       highlightTemplates = [
         {
-          title: `Temps forts ${segments[0].clipTimestamp} : Entame de match DWT vs ${opponentName}`,
-          description: `Actions marquantes du début de rencontre en ${match.game} (Score : ${realScoreDWT}-${realScoreOpp}).`,
+          title: montageUrl
+            ? `${matchHeaderTitle} (Best-Of Complet)`
+            : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
+          description: `Temps forts officiels de l'affrontement ${match.game} face à ${opponentName} (${realScoreDWT}-${realScoreOpp}) avec ${dwtRosterNames[0]}.`,
           player: dwtRosterNames[0],
-          impactScore: 95,
-          category: 'Entame'
+          impactScore: 97,
+          category: 'Broadcast Highlights'
         },
         {
-          title: `Temps forts ${segments[1]?.clipTimestamp || ''} : Actions décisives de mi-match`,
-          description: `Moment charnière du match face à ${opponentName} porté par ${dwtRosterNames[1] || dwtRosterNames[0]}.`,
+          title: `Action Charnière : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
+          description: `Séquence clé du match face à ${opponentName} portée par ${dwtRosterNames[1] || dwtRosterNames[0]}.`,
           player: dwtRosterNames[1] || dwtRosterNames[0],
-          impactScore: 97,
+          impactScore: 95,
           category: 'Moment Clé'
         },
         {
-          title: `Temps forts ${(segments[2] || segments[1]).clipTimestamp} : Séquences finales`,
-          description: `Dernière ligne droite de l'affrontement face à ${opponentName} menée par ${dwtRosterNames[2] || dwtRosterNames[0]}.`,
+          title: `Séquence Finale & Clôture : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
+          description: `Dernières actions décisives de la rencontre face à ${opponentName} avec ${dwtRosterNames[2] || dwtRosterNames[0]}.`,
           player: dwtRosterNames[2] || dwtRosterNames[0],
           impactScore: 94,
           category: 'Fin de Match'
@@ -1313,6 +1334,111 @@ const deleteHighlight = async (req, res, next) => {
   }
 };
 
+// @desc    Démarrer la diffusion en direct sur le site (crée le fichier flux live)
+// @route   POST /api/matches/:id/live-start
+// @access  Privé (Admin / Modérateur)
+const startLiveMatchStream = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Match introuvable' });
+    }
+
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    }
+
+    const liveFileName = `live-match-${match._id}.webm`;
+    const liveFilePath = path.join(UPLOADS_DIR, liveFileName);
+    fs.writeFileSync(liveFilePath, Buffer.alloc(0));
+
+    match.status = 'live';
+    match.streamUrl = `/uploads/${liveFileName}`;
+    match.isRecorded = true;
+    await match.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Diffusion en direct démarrée et publiée sur le site',
+      streamUrl: match.streamUrl,
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Recevoir et enregistrer en continu chaque segment vidéo du stream live
+// @route   POST /api/matches/:id/live-chunk
+// @access  Privé (Admin / Modérateur)
+const appendLiveMatchChunk = async (req, res, next) => {
+  try {
+    const chunkBuffer = req.file?.buffer || (Buffer.isBuffer(req.body) ? req.body : null);
+    if (!chunkBuffer || chunkBuffer.length === 0) {
+      return res.status(400).json({ success: false, message: 'Segment vidéo vide' });
+    }
+
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    }
+
+    const liveFilePath = path.join(UPLOADS_DIR, `live-match-${req.params.id}.webm`);
+    fs.appendFileSync(liveFilePath, chunkBuffer);
+
+    res.status(200).json({
+      success: true,
+      bytesAppended: chunkBuffer.length
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Terminer le stream live, sauvegarder l'enregistrement et créer automatiquement les highlights
+// @route   POST /api/matches/:id/live-finish
+// @access  Privé (Admin / Modérateur)
+const finishLiveMatchAndCreateHighlights = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Match introuvable' });
+    }
+
+    const uploadedVodUrl = req.body?.vodUrl;
+    const liveRecordedFile = `live-match-${match._id}.webm`;
+    const liveRecordedPath = path.join(UPLOADS_DIR, liveRecordedFile);
+    const hasLiveRecording = fs.existsSync(liveRecordedPath) && fs.statSync(liveRecordedPath).size > 0;
+
+    const finalVodUrl = uploadedVodUrl || (hasLiveRecording ? `/uploads/${liveRecordedFile}` : match.vodUrl || match.streamUrl);
+    const recordingDuration = Number(req.body?.recordingDuration || 0);
+
+    match.status = 'finished';
+    match.vodUrl = finalVodUrl;
+    match.streamUrl = finalVodUrl;
+    match.isRecorded = true;
+    match.recordedAt = new Date();
+    if (recordingDuration > 0) {
+      match.recordingDuration = recordingDuration;
+    }
+
+    // Générer automatiquement les highlights (style Broadcast Esport DWT) prêts à publier
+    await buildAndSaveAnalysis(match, { recordingDuration, highlightCount: 3 });
+
+    try {
+      const { resolvePredictionsForMatch } = require('./predictionController');
+      resolvePredictionsForMatch(match._id, match).catch(() => {});
+    } catch {}
+
+    res.status(200).json({
+      success: true,
+      message: 'Stream terminé, match enregistré et highlights créés (prêts à publier)',
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getMatches,
   getMatchById,
@@ -1327,5 +1453,8 @@ module.exports = {
   updateHighlight,
   deleteHighlight,
   voteMatchMvp,
-  closeMatchMvpVote
+  closeMatchMvpVote,
+  startLiveMatchStream,
+  appendLiveMatchChunk,
+  finishLiveMatchAndCreateHighlights
 };

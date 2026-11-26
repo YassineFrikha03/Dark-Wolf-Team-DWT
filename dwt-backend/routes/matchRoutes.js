@@ -1,5 +1,7 @@
 const express = require('express');
+const multer = require('multer');
 const router = express.Router();
+const chunkUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 const {
   getMatches,
   getMatchById,
@@ -14,13 +16,21 @@ const {
   updateHighlight,
   deleteHighlight,
   voteMatchMvp,
-  closeMatchMvpVote
+  closeMatchMvpVote,
+  startLiveMatchStream,
+  appendLiveMatchChunk,
+  finishLiveMatchAndCreateHighlights
 } = require('../controllers/matchController');
 const { protect, authorize, optionalAuth } = require('../middlewares/auth');
 
 router.get('/', getMatches);
 router.get('/:id', getMatchById);
 router.get('/:id/analysis', getMatchAnalysis);
+
+// Diffusion live directe et enregistrement temps réel sans application externe
+router.post('/:id/live-start', protect, authorize('admin', 'moderator'), startLiveMatchStream);
+router.post('/:id/live-chunk', protect, authorize('admin', 'moderator'), chunkUpload.single('chunk'), appendLiveMatchChunk);
+router.post('/:id/live-finish', protect, authorize('admin', 'moderator'), finishLiveMatchAndCreateHighlights);
 
 // Vote MVP ouvert aux joueurs et aux spectateurs (visionnages)
 router.post('/:id/mvp-vote', optionalAuth, voteMatchMvp);
