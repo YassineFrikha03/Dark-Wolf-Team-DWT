@@ -2,6 +2,11 @@ const Match = require('../models/Match');
 const Player = require('../models/Player');
 const Video = require('../models/Video');
 const News = require('../models/News');
+const {
+  resolveLocalUploadPath,
+  getExactVideoDurationSeconds,
+  cutHighlightClip
+} = require('../utils/videoHighlights');
 
 // @desc    Obtenir tous les matchs avec filtres (statut, jeu)
 // @route   GET /api/matches
@@ -255,12 +260,22 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   const opponentName = match.opponent || 'Adversaire';
   const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
 
-  // Durée réelle du match en secondes (provenant du recordingDuration, de la vidéo ou d'une durée par défaut réaliste de 15 min)
-  const rawDuration = Number(options.recordingDuration || match.recordingDuration || 0);
-  const totalDurationSec = rawDuration > 0 ? Math.max(6, Math.round(rawDuration)) : 900; // 900s = 15:00 par défaut si non mesurée
+  // Vérifier s'il existe une vidéo réelle enregistrée/téléversée pour ce match afin d'en mesurer la vraie durée
+  const rawBaseVideoUrl = (match.vodUrl || match.streamUrl || '').split('#')[0];
+  const localVideoPath = resolveLocalUploadPath(rawBaseVideoUrl);
+  let exactProbedDuration = 0;
+  if (localVideoPath) {
+    exactProbedDuration = await getExactVideoDurationSeconds(localVideoPath);
+  }
+
+  // Si un fichier vidéo réel est présent sur le serveur, sa vraie durée prime sur toute valeur estimée
+  const rawDuration = exactProbedDuration > 1
+    ? exactProbedDuration
+    : Number(options.recordingDuration || match.recordingDuration || 0);
+  const totalDurationSec = rawDuration > 0 ? Math.max(2, Math.round(rawDuration)) : 900;
   match.recordingDuration = totalDurationSec;
 
-  const requestedCount = Number(options.highlightCount) === 2 ? 2 : 3;
+  const requestedCount = totalDurationSec < 5 ? 2 : Number(options.highlightCount) === 2 ? 2 : 3;
   const phaseLabels = requestedCount === 2
     ? ['1ère Période', '2ème Période']
     : ['Début de match', 'Coeur du match', 'Fin de match'];
@@ -273,6 +288,7 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     segments.push({
       startSeconds: startSec,
       endSeconds: endSec,
+      durationSec: segDurationSec,
       duration: formatSecondsToMMSS(segDurationSec),
       clipTimestamp: `${formatSecondsToMMSS(startSec)} -> ${formatSecondsToMMSS(endSec)} (${phaseLabels[i]})`
     });
@@ -594,13 +610,23 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       ];
     }
 
-    // Création de 2 à 3 highlights alignés sur la durée réelle du match (ex: match 15min -> 3 highlights de 5min)
-    const rawBaseVideoUrl = (match.vodUrl || match.streamUrl || '').split('#')[0];
+    // Création de 2 à 3 highlights alignés sur la durée réelle du match + découpage physique FFmpeg si vidéo locale
     const baseThumbnail = match.opponentLogo || '/backgrounds/bg-red-moon-pack.png';
     const isDirectStreamOrFile =
       rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
-    const buildSegmentVideoUrl = (seg) => {
+    // Découpage réel sur disque en extraits MP4 indépendants lorsque la vidéo source existe localement
+    const cutTimestampSuffix = Date.now();
+    const cutUrls = await Promise.all(
+      segments.map((seg, idx) => {
+        if (!localVideoPath) return Promise.resolve(null);
+        const clipFileName = `hl_${match._id}_${idx + 1}_${cutTimestampSuffix}.mp4`;
+        return cutHighlightClip(localVideoPath, seg.startSeconds, seg.durationSec, clipFileName);
+      })
+    );
+
+    const buildSegmentVideoUrl = (seg, idx) => {
+      if (cutUrls[idx]) return cutUrls[idx];
       if (!rawBaseVideoUrl) return '';
       if (isDirectStreamOrFile) {
         return `${rawBaseVideoUrl}#t=${seg.startSeconds},${seg.endSeconds}`;
@@ -722,7 +748,7 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
         duration: seg.duration,
         startSeconds: seg.startSeconds,
         endSeconds: seg.endSeconds,
-        videoUrl: buildSegmentVideoUrl(seg),
+        videoUrl: buildSegmentVideoUrl(seg, idx),
         thumbnailUrl: baseThumbnail,
         clipTimestamp: seg.clipTimestamp,
         player: tpl.player,

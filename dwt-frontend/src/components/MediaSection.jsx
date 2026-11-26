@@ -117,6 +117,9 @@ const MediaSection = ({ onNavigate, videos: externalVideos }) => {
     } else {
       fetchVideos();
     }
+    const handleVideosUpdate = () => fetchVideos();
+    window.addEventListener('dwt_videos_updated', handleVideosUpdate);
+    return () => window.removeEventListener('dwt_videos_updated', handleVideosUpdate);
   }, [externalVideos]);
 
   // Identifier le trailer principal

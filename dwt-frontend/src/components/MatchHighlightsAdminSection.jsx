@@ -136,8 +136,10 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     if (!currentMatch) return;
     const storedSec = Number(currentMatch.recordingDuration || 0);
     setDetectedVideoSeconds(storedSec);
-    if (storedSec > 0) {
-      setMatchDurationMinutes(Math.max(1, Math.round(storedSec / 60)));
+    if (storedSec >= 60) {
+      setMatchDurationMinutes(Math.round(storedSec / 60));
+    } else if (storedSec > 0) {
+      setMatchDurationMinutes(0);
     } else {
       setMatchDurationMinutes(15);
     }
@@ -161,9 +163,6 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
       if (Number.isFinite(probeVideo.duration) && probeVideo.duration > 1) {
         const realSec = Math.round(probeVideo.duration);
         setDetectedVideoSeconds(realSec);
-        if (!currentMatch.recordingDuration) {
-          setMatchDurationMinutes(Math.max(1, Math.round(realSec / 60)));
-        }
       }
     };
     return () => {
@@ -178,11 +177,11 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     try {
       setAnalyzingMatchId(matchId);
       const effectiveDurationSec =
-        customDurationSec !== null
+        customDurationSec !== null && customDurationSec > 0
           ? customDurationSec
           : detectedVideoSeconds > 0
           ? detectedVideoSeconds
-          : Math.max(1, Number(matchDurationMinutes) || 15) * 60;
+          : (Number(matchDurationMinutes) || 15) * 60;
 
       const res = await API.post(`/matches/${matchId}/analyze`, {
         recordingDuration: effectiveDurationSec,
@@ -193,8 +192,9 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
         setLocalMatches((prev) =>
           prev.map((m) => (m._id === matchId ? res.data.match : m))
         );
+        const serverDur = res.data.match.recordingDuration || effectiveDurationSec;
         showToast?.(
-          `${res.data.match.analysis?.highlights?.length || 3} highlights créés selon la durée réelle du match (${formatDurationReadable(effectiveDurationSec)})`,
+          `${res.data.match.analysis?.highlights?.length || 3} highlights découpés depuis le match (${formatDurationReadable(serverDur)})`,
           'success'
         );
         onRefreshMatches?.();
@@ -945,42 +945,58 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
               </div>
             </div>
 
-            {/* Paramétrage réel du découpage (ex: 15 min -> 3 x 5 min ou 2 x 7m30) */}
+            {/* Paramétrage réel du découpage vidéo */}
             <div style={{ background: '#070910', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
               <div style={{ fontSize: '10px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase', marginBottom: '6px' }}>
-                Découpage automatique depuis la durée du match
+                Découpage automatique en extraits vidéo
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                <label style={{ fontSize: '11px', color: '#cbd5e1' }}>Durée (min):</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="180"
-                  value={matchDurationMinutes}
-                  onChange={(e) => {
-                    setDetectedVideoSeconds(0);
-                    setMatchDurationMinutes(Math.max(1, Number(e.target.value) || 1));
-                  }}
-                  style={{ width: '56px', background: '#0d101a', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', padding: '4px 6px', color: '#fff', fontSize: '12px', textAlign: 'center' }}
-                />
+                {isNativeMediaUrl(currentMatch.vodUrl || currentMatch.streamUrl) ? (
+                  <span style={{ fontSize: '11px', color: '#22c55e', fontWeight: '800' }}>
+                    Vidéo réelle ({formatDurationReadable(effectiveTotalSec)})
+                  </span>
+                ) : (
+                  <>
+                    <label style={{ fontSize: '11px', color: '#cbd5e1' }}>Durée (min):</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="180"
+                      value={matchDurationMinutes || 15}
+                      onChange={(e) => {
+                        setDetectedVideoSeconds(0);
+                        setMatchDurationMinutes(Math.max(1, Number(e.target.value) || 1));
+                      }}
+                      style={{ width: '56px', background: '#0d101a', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', padding: '4px 6px', color: '#fff', fontSize: '12px', textAlign: 'center' }}
+                    />
+                  </>
+                )}
 
                 <select
                   value={highlightCountChoice}
                   onChange={(e) => setHighlightCountChoice(Number(e.target.value))}
                   style={{ background: '#0d101a', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', padding: '4px 8px', color: '#fff', fontSize: '11px' }}
                 >
-                  <option value={3}>3 extraits ({formatDurationReadable(Math.round((matchDurationMinutes * 60) / 3))}/clip)</option>
-                  <option value={2}>2 extraits ({formatDurationReadable(Math.round((matchDurationMinutes * 60) / 2))}/clip)</option>
+                  <option value={3}>3 extraits ({formatDurationReadable(Math.max(1, Math.round(effectiveTotalSec / 3)))}/clip)</option>
+                  <option value={2}>2 extraits ({formatDurationReadable(Math.max(1, Math.round(effectiveTotalSec / 2)))}/clip)</option>
                 </select>
 
                 <button
                   type="button"
                   className="btn-rejoindre"
-                  onClick={() => handleRunAnalysis(currentMatch._id, (Number(matchDurationMinutes) || 15) * 60, highlightCountChoice)}
+                  onClick={() =>
+                    handleRunAnalysis(
+                      currentMatch._id,
+                      isNativeMediaUrl(currentMatch.vodUrl || currentMatch.streamUrl)
+                        ? null
+                        : (Number(matchDurationMinutes) || 15) * 60,
+                      highlightCountChoice
+                    )
+                  }
                   disabled={analyzingMatchId === currentMatch._id}
                   style={{ padding: '5px 10px', fontSize: '11px', cursor: 'pointer' }}
                 >
-                  {analyzingMatchId === currentMatch._id ? 'Calcul...' : 'Générer'}
+                  {analyzingMatchId === currentMatch._id ? 'Découpage...' : 'Découper & Générer'}
                 </button>
               </div>
             </div>
