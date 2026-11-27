@@ -4,6 +4,7 @@ const Match = require('../models/Match');
 const Player = require('../models/Player');
 const Video = require('../models/Video');
 const News = require('../models/News');
+const { syncMatchHighlightsToCollection } = require('./highlightController');
 const {
   UPLOADS_DIR,
   resolveLocalUploadPath,
@@ -802,6 +803,11 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
 
   match.markModified('analysis');
   await match.save();
+  try {
+    await syncMatchHighlightsToCollection(match);
+  } catch (syncErr) {
+    console.error('Erreur synchronisation collection Highlight :', syncErr.message);
+  }
   return match;
 };
 
@@ -885,6 +891,11 @@ const voteMatchMvp = async (req, res, next) => {
 
     match.markModified('mvpVoting');
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync MVP vers collection Highlight :', syncErr.message);
+    }
 
     res.status(200).json({
       success: true,
@@ -960,6 +971,11 @@ const closeMatchMvpVote = async (req, res, next) => {
 
     match.markModified('mvpVoting');
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync MVP vers collection Highlight :', syncErr.message);
+    }
 
     // Résoudre les pronostics MVP en attente pour ce match
     try {
@@ -1158,6 +1174,11 @@ Retrouvez l'intégralité du replay et votez pour le MVP dans l'espace de vision
     highlight.publishedAt = new Date();
 
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync publication vers collection Highlight :', syncErr.message);
+    }
 
     res.status(200).json({
       success: true,
@@ -1246,6 +1267,11 @@ const createHighlight = async (req, res, next) => {
 
     match.analysis.highlights.push(newHighlight);
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync création vers collection Highlight :', syncErr.message);
+    }
 
     res.status(201).json({
       success: true,
@@ -1300,6 +1326,11 @@ const updateHighlight = async (req, res, next) => {
     });
 
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync mise à jour vers collection Highlight :', syncErr.message);
+    }
 
     res.status(200).json({
       success: true,
@@ -1328,6 +1359,11 @@ const deleteHighlight = async (req, res, next) => {
 
     match.analysis.highlights = match.analysis.highlights.filter((h) => h.highlightId !== highlightId);
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur sync suppression vers collection Highlight :', syncErr.message);
+    }
 
     res.status(200).json({
       success: true,

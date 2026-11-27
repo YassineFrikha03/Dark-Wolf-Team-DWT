@@ -87,7 +87,10 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onNavigate }) => {
   if (!isOpen || !video) return null;
 
   const embedUrl = getCleanEmbedUrl(video.videoUrl);
-  const isDirectVideo = /\.(mp4|webm|mov|ogg|mkv|m4v)(\?.*)?(#.*)?$/i.test(embedUrl) || embedUrl.includes('/uploads/');
+  const isDirectVideo =
+    /\.(mp4|webm|mov|ogg|mkv|m4v)(\?.*)?(#.*)?$/i.test(embedUrl) ||
+    embedUrl.includes('/uploads/') ||
+    embedUrl.includes('/highlights/media/');
   const { start: clipStartSec, end: clipEndSec } = parseMediaFragmentBounds(video.videoUrl);
 
   const getCategoryBadgeStyle = (cat) => {

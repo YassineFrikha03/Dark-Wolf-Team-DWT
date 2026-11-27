@@ -36,6 +36,7 @@ const isNativeMediaUrl = (url = '') => {
     clean.startsWith('blob:') ||
     clean.startsWith('data:video') ||
     clean.includes('/uploads/') ||
+    clean.includes('/highlights/media/') ||
     /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?(#.*)?$/i.test(clean)
   );
 };
@@ -1229,6 +1230,20 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
                     {/* Statuts déjà publiés */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '10px' }}>
+                      <span
+                        style={{
+                          fontSize: '9px',
+                          fontWeight: '800',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          background: hl.storageType === 'gridfs' || hl.gridfsFileId ? 'rgba(168, 85, 247, 0.2)' : 'rgba(56, 189, 248, 0.12)',
+                          color: hl.storageType === 'gridfs' || hl.gridfsFileId ? '#c084fc' : '#38bdf8'
+                        }}
+                      >
+                        {hl.storageType === 'gridfs' || hl.gridfsFileId
+                          ? `DATA MONGODB (GRIDFS${hl.fileSizeBytes ? ` • ${(hl.fileSizeBytes / (1024 * 1024)).toFixed(1)} Mo` : ''})`
+                          : 'DATA MONGODB'}
+                      </span>
                       <span
                         style={{
                           fontSize: '9px',

@@ -252,6 +252,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
       clean.startsWith('blob:') ||
       clean.startsWith('data:video') ||
       clean.includes('/uploads/') ||
+      clean.includes('/highlights/media/') ||
       /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?(#.*)?$/i.test(clean)
     );
   };
