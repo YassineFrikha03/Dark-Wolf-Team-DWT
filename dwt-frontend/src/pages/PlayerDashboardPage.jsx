@@ -225,6 +225,14 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     fetchPlayerData();
   }, [user]);
 
+  useEffect(() => {
+    const onMatchesUpdated = () => {
+      fetchPlayerData();
+    };
+    window.addEventListener('dwt_matches_updated', onMatchesUpdated);
+    return () => window.removeEventListener('dwt_matches_updated', onMatchesUpdated);
+  }, []);
+
   // Synchroniser form data avec user
   useEffect(() => {
     if (user) {
@@ -722,6 +730,24 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     (p) => (p.game || '').toLowerCase() === myGame.toLowerCase()
   );
 
+  const myGamertagLower = (user?.gamertag || myRosterPlayer?.gamertag || user?.name || '').trim().toLowerCase();
+  const getMyStatInMatch = (matchObj) => {
+    if (!myGamertagLower || !Array.isArray(matchObj?.analysis?.playerStats)) return null;
+    return matchObj.analysis.playerStats.find(
+      (p) => p.team === 'DWT' && p.gamertag?.trim().toLowerCase() === myGamertagLower
+    ) || null;
+  };
+  const didPlayerPlayMatch = (matchObj) => {
+    if (!myGamertagLower) return false;
+    const inConfirmed = (matchObj?.confirmedPlayers || []).some(
+      (g) => g?.trim().toLowerCase() === myGamertagLower
+    );
+    return inConfirmed || Boolean(getMyStatInMatch(matchObj));
+  };
+  const myPlayedFinishedMatches = matches.filter(
+    (m) => m.status === 'finished' && didPlayerPlayMatch(m)
+  );
+
   const totalUnreadMessages = chatConversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 
   const sidebarLinks = [
@@ -1121,6 +1147,105 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   </div>
                 ) : (
                   <div className="dash-empty-state">Aucun match programmé pour l'instant.</div>
+                )}
+              </div>
+
+              {/* Matchs Terminés Joués par ce Joueur (Replay Complet & Stats Personnelles) */}
+              <div className="dash-card">
+                <div className="dash-card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <span className="dash-card-title">Mes Matchs Terminés & Mes Statistiques ({myPlayedFinishedMatches.length})</span>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                      Matchs terminés auxquels vous avez participé : cliquez sur « Revoir le Match Complet » pour consulter la vidéo intégrale et vos statistiques détaillées en dessous.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-mark-read"
+                    onClick={() => {
+                      setPlayerMatchFilter('my-finished');
+                      setActiveNav('Mes Matchs');
+                    }}
+                  >
+                    Tous mes replays
+                  </button>
+                </div>
+
+                {myPlayedFinishedMatches.length === 0 ? (
+                  <div className="dash-empty-state">
+                    Aucun match terminé enregistré à votre nom pour le moment. Vos prochains matchs joués et vos stats apparaîtront automatiquement ici.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {myPlayedFinishedMatches.map((m) => {
+                      const myStat = getMyStatInMatch(m);
+                      const isWin = (m.scoreDWT ?? 0) >= (m.scoreOpponent ?? 0);
+                      return (
+                        <div
+                          key={m._id}
+                          style={{
+                            background: '#090d16',
+                            border: '1px solid rgba(34, 197, 94, 0.25)',
+                            borderRadius: '10px',
+                            padding: '14px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '12px'
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: '240px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '14px', fontWeight: '800', color: '#fff' }}>
+                                {m.game} : DWT {m.scoreDWT ?? 0} - {m.scoreOpponent ?? 0} {m.opponent}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: '800',
+                                  padding: '2px 8px',
+                                  borderRadius: '4px',
+                                  background: isWin ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                                  color: isWin ? '#4ade80' : '#f87171'
+                                }}
+                              >
+                                {isWin ? 'VICTOIRE' : 'DÉFAITE'}
+                              </span>
+                              {myStat?.mvpBadge && (
+                                <span style={{ fontSize: '10px', fontWeight: '900', padding: '2px 7px', borderRadius: '4px', background: '#e60000', color: '#fff' }}>
+                                  MVP ÉLU
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
+                              {m.tournamentName || 'DWT Championship'} • {new Date(m.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            </div>
+
+                            {myStat && (
+                              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px', fontSize: '11px', color: '#cbd5e1' }}>
+                                <span>Poste : <strong style={{ color: '#38bdf8' }}>{myStat.agentOrChampion}</strong></span>
+                                <span>K/D/A : <strong style={{ color: '#fff' }}>{myStat.kills}/{myStat.deaths}/{myStat.assists}</strong></span>
+                                <span>Note : <strong style={{ color: '#facc15' }}>{myStat.rating}</strong></span>
+                                <span>ACS : <strong style={{ color: '#22c55e' }}>{myStat.acs}</strong></span>
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn-rejoindre"
+                            onClick={() => handleJoinMatch(m)}
+                            style={{ padding: '8px 14px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
+                          >
+                            <Play size={13} fill="#fff" />
+                            <span>Revoir le Match Complet & Stats</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
@@ -1688,6 +1813,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
             );
 
             const filteredMatches = matches.filter((m) => {
+              if (playerMatchFilter === 'my-finished') {
+                return m.status === 'finished' && didPlayerPlayMatch(m);
+              }
               if (playerMatchFilter === 'my-game') {
                 return (m.game || '').toLowerCase() === myGame.toLowerCase();
               }
@@ -1730,6 +1858,22 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                     }}
                   >
                     Mon Roster ({myGame}) [{matches.filter((m) => (m.game || '').toLowerCase() === myGame.toLowerCase()).length}]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlayerMatchFilter('my-finished')}
+                    style={{
+                      background: playerMatchFilter === 'my-finished' ? 'var(--red-primary)' : '#0d1322',
+                      color: '#fff',
+                      border: playerMatchFilter === 'my-finished' ? '1px solid var(--red-glow)' : '1px solid #1e293b',
+                      padding: '6px 14px',
+                      borderRadius: '20px',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Mes Matchs Terminés ({myPlayedFinishedMatches.length})
                   </button>
                   <button
                     type="button"
@@ -1778,7 +1922,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   ) : (
                     filteredMatches.map((m) => {
                       const isMyGame = (m.game || '').toLowerCase() === myGame.toLowerCase();
-                      const isConfirmed = (m.confirmedPlayers || []).includes(user?.gamertag);
+                      const playedThisMatch = didPlayerPlayMatch(m);
+                      const myStatInMatch = getMyStatInMatch(m);
+                      const isConfirmed = (m.confirmedPlayers || []).some(
+                        (g) => g?.trim().toLowerCase() === myGamertagLower
+                      );
                       const isLive = m.status === 'live';
                       const isFinished = m.status === 'finished';
 
@@ -1787,7 +1935,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           className="dash-list-item-row"
                           key={m._id}
                           style={{
-                            borderLeft: isMyGame ? '4px solid #22c55e' : '4px solid #334155',
+                            borderLeft: playedThisMatch && isFinished ? '4px solid #38bdf8' : isMyGame ? '4px solid #22c55e' : '4px solid #334155',
                             background: isMyGame ? 'rgba(34, 197, 94, 0.03)' : undefined
                           }}
                         >
@@ -1811,7 +1959,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                     border: isMyGame ? '1px solid #22c55e' : '1px solid #475569'
                                   }}
                                 >
-                                  {isMyGame ? 'ÉLIGIBLE [ROSTER DWT]' : `SPECTATEUR (${m.game.toUpperCase()})`}
+                                  {playedThisMatch ? 'MATCH JOUÉ [TITULAIRE]' : isMyGame ? 'ÉLIGIBLE [ROSTER DWT]' : `SPECTATEUR (${m.game.toUpperCase()})`}
                                 </span>
                                 <span style={{ fontSize: '11px', color: '#94a3b8' }}>Format : {m.format || 'BO3'}</span>
                               </div>
@@ -1821,7 +1969,17 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 {isFinished && ` • Score Final : ${m.scoreDWT} - ${m.scoreOpponent}`}
                               </div>
 
-                              {isMyGame && (
+                              {isFinished && myStatInMatch && (
+                                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '6px', padding: '6px 10px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '11px', color: '#cbd5e1' }}>
+                                  <span>Mes Stats ({myStatInMatch.agentOrChampion}) :</span>
+                                  <span>K/D/A <strong style={{ color: '#fff' }}>{myStatInMatch.kills}/{myStatInMatch.deaths}/{myStatInMatch.assists}</strong></span>
+                                  <span>Rating <strong style={{ color: '#facc15' }}>{myStatInMatch.rating}</strong></span>
+                                  <span>ACS <strong style={{ color: '#22c55e' }}>{myStatInMatch.acs}</strong></span>
+                                  {myStatInMatch.mvpBadge && <strong style={{ color: '#ff4d4d' }}>MVP</strong>}
+                                </div>
+                              )}
+
+                              {isMyGame && !isFinished && (
                                 <div style={{ fontSize: '11px', color: '#4ade80', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                   <CheckCircle2 size={13} />
                                   <span>
@@ -1853,8 +2011,12 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 }}
                               >
                                 <Check size={14} />
-                                <span>{isConfirmed ? 'Présence Confirmée ✓' : 'Confirmer ma Présence'}</span>
+                                <span>{isConfirmed ? 'Présence Confirmée' : 'Confirmer ma Présence'}</span>
                               </button>
+                            ) : isFinished ? (
+                              <span style={{ fontSize: '11px', color: playedThisMatch ? '#4ade80' : '#94a3b8', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: playedThisMatch ? '1px solid rgba(34,197,94,0.4)' : '1px solid #1e293b', fontWeight: '700' }}>
+                                {playedThisMatch ? 'Match Joué • Stats Prêtes' : 'Match Terminé'}
+                              </span>
                             ) : (
                               <span style={{ fontSize: '11px', color: '#64748b', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: '1px solid #1e293b' }}>
                                 Spectateur uniquement
@@ -1866,7 +2028,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               style={{ padding: '6px 14px', fontSize: '12px' }}
                               onClick={() => handleJoinMatch(m)}
                             >
-                              {isLive ? 'Regarder LIVE' : m.status === 'finished' ? 'Visionner Replay & Stats' : 'Détails Match'}
+                              {isLive ? 'Regarder LIVE' : isFinished ? 'Revoir le Match Complet & Stats' : 'Détails Match'}
                             </button>
 
                             {m.status === 'upcoming' && (
@@ -2827,6 +2989,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         <LiveMatchModal
           match={selectedLiveMatch}
           isOpen={Boolean(selectedLiveMatch)}
+          currentPlayerGamertag={user?.gamertag || myRosterPlayer?.gamertag || user?.name || ''}
           onClose={() => setSelectedLiveMatch(null)}
         />
       )}

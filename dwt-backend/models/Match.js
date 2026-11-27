@@ -55,6 +55,14 @@ const matchSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    vodGridfsFileId: {
+      type: String,
+      default: ''
+    },
+    vodFileSizeBytes: {
+      type: Number,
+      default: 0
+    },
     isRecorded: {
       type: Boolean,
       default: false

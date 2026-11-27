@@ -29,9 +29,11 @@ import { getImageUrl } from '../utils/imageUrl';
 import { SOCIAL_LINKS } from '../config/socialLinks';
 import { parseMediaFragmentBounds } from './VideoPlayerModal';
 import { useBroadcast } from '../context/BroadcastContext';
+import { useAuth } from '../context/AuthContext';
 
-const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
+const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayerGamertag = '' }) => {
   const broadcast = useBroadcast();
+  const { user: authUser } = useAuth() || {};
   const liveStreamVideoRef = React.useRef(null);
   const [liveReloadKey, setLiveReloadKey] = useState(0);
   const [reactions, setReactions] = useState([]);
@@ -329,6 +331,15 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
   const highlightsList = analysisData?.highlights || [];
   const roundsOrMaps = analysisData?.roundsOrMaps || [];
   const keyEvents = analysisData?.keyEvents || [];
+  const activeViewerTag = (currentPlayerGamertag || authUser?.gamertag || authUser?.name || '').trim().toLowerCase();
+  const personalPlayerStat = activeViewerTag
+    ? (analysisData?.playerStats || []).find(
+        (p) => p.team === 'DWT' && p.gamertag?.trim().toLowerCase() === activeViewerTag
+      )
+    : null;
+  const didViewerParticipate =
+    Boolean(personalPlayerStat) ||
+    (activeViewerTag && (match.confirmedPlayers || []).some((g) => g?.trim().toLowerCase() === activeViewerTag));
 
   return (
     <div
@@ -982,6 +993,80 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                 <span>{selectedHighlight ? `HIGHLIGHT : ${selectedHighlight.category.toUpperCase()}` : (isLive ? 'DIRECT STREAM' : 'VOD / REPLAY OFFICIEL')}</span>
               </div>
             </div>
+
+            {/* STATISTIQUES PERSONNELLES DU JOUEUR SOUS LE MATCH COMPLET */}
+            {personalPlayerStat && (
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.1) 0%, #0b101c 100%)',
+                  border: '1px solid rgba(34, 197, 94, 0.35)',
+                  borderRadius: '12px',
+                  padding: '14px 16px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <User size={16} color="#22c55e" />
+                    <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '12px', fontWeight: '900', color: '#fff', letterSpacing: '0.04em' }}>
+                      VOS STATISTIQUES SUR CE MATCH : {personalPlayerStat.gamertag}
+                    </span>
+                    {(personalPlayerStat.mvpBadge || (isVoteClosed && finalMvpName === personalPlayerStat.gamertag)) && (
+                      <span style={{ background: '#e60000', color: '#fff', fontSize: '10px', fontWeight: '900', padding: '2px 8px', borderRadius: '4px' }}>
+                        MVP ÉLU
+                      </span>
+                    )}
+                  </div>
+                  <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '800' }}>
+                    {personalPlayerStat.agentOrChampion || 'Titulaire DWT'} • Score Match : {dwtScore} - {oppScore}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(95px, 1fr))', gap: '8px', textAlign: 'center' }}>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>K / D / A</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
+                      {personalPlayerStat.kills}/{personalPlayerStat.deaths}/{personalPlayerStat.assists}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>RATIO K/D</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#22c55e', fontFamily: '"Orbitron", monospace' }}>
+                      {(personalPlayerStat.kills / Math.max(personalPlayerStat.deaths, 1)).toFixed(2)}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>NOTE / RATING</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#facc15', fontFamily: '"Orbitron", monospace' }}>
+                      {personalPlayerStat.rating}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>ACS</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
+                      {personalPlayerStat.acs}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>ADR</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#cbd5e1', fontFamily: '"Orbitron", monospace' }}>
+                      {personalPlayerStat.adr}
+                    </div>
+                  </div>
+                  <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>HS% / PRÉC.</div>
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#38bdf8', fontFamily: '"Orbitron", monospace' }}>
+                      {personalPlayerStat.headshotPct}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!personalPlayerStat && didViewerParticipate && (
+              <div style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)', borderRadius: '10px', padding: '10px 14px', fontSize: '12px', color: '#cbd5e1' }}>
+                Vous avez participé à ce match ({viewerGamertag}). Vos statistiques détaillées sont disponibles dès la génération de l'analyse.
+              </div>
+            )}
 
             {/* SÉLECTEUR DE FLUX & HIGHLIGHTS DU MATCH (2 à 3 Highlights Max) */}
             <div

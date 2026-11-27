@@ -2,8 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const Match = require('../models/Match');
 const Player = require('../models/Player');
+const User = require('../models/User');
+const Notification = require('../models/Notification');
 const Video = require('../models/Video');
 const News = require('../models/News');
+const { saveFileToGridFS } = require('../utils/gridfsStorage');
 const { syncMatchHighlightsToCollection } = require('./highlightController');
 const {
   UPLOADS_DIR,
@@ -85,6 +88,82 @@ const createMatch = async (req, res, next) => {
   }
 };
 
+const MAX_FULL_VOD_GRIDFS_BYTES = 400 * 1024 * 1024; // 400 Mo max en GridFS pour le replay intégral
+
+/**
+ * Enregistre la vidéo intégrale du match dans MongoDB GridFS pour consultation permanente sans repasser par le diffuseur.
+ */
+const persistFullMatchVodToGridFS = async (match, candidateUrl = '') => {
+  if (!match) return;
+  const rawUrl = (candidateUrl || match.vodUrl || match.streamUrl || '').split('#')[0].trim();
+  if (!rawUrl || !rawUrl.includes('/uploads/')) return;
+
+  const localPath = resolveLocalUploadPath(rawUrl);
+  if (!localPath || !fs.existsSync(localPath)) return;
+
+  const stat = fs.statSync(localPath);
+  if (stat.size <= 0 || stat.size > MAX_FULL_VOD_GRIDFS_BYTES) return;
+
+  try {
+    const stored = await saveFileToGridFS(localPath, path.basename(localPath), {
+      matchId: String(match._id),
+      kind: 'full_match_vod',
+      game: match.game,
+      opponent: match.opponent
+    });
+    if (stored?.fileId) {
+      const gridfsUrl = `/api/highlights/media/${stored.fileId}${stored.ext}`;
+      match.vodGridfsFileId = stored.fileId;
+      match.vodFileSizeBytes = stored.size;
+      match.vodUrl = gridfsUrl;
+      match.streamUrl = gridfsUrl;
+      await match.save();
+    }
+  } catch (err) {
+    console.error('Erreur sauvegarde VOD intégrale GridFS :', err.message);
+  }
+};
+
+/**
+ * Publie une notification dans l'espace de chaque joueur ayant disputé le match terminé.
+ */
+const notifyMatchParticipantsOnFinish = async (match) => {
+  if (!match || !match._id) return;
+  try {
+    const participantTags = Array.isArray(match.confirmedPlayers) ? match.confirmedPlayers.filter(Boolean) : [];
+    if (participantTags.length === 0) return;
+
+    const tagRegexes = participantTags.map((t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'));
+    const users = await User.find({
+      $or: [{ gamertag: { $in: tagRegexes } }, { name: { $in: tagRegexes } }]
+    }).select('_id gamertag name');
+
+    if (!users || users.length === 0) return;
+
+    for (const u of users) {
+      const existing = await Notification.findOne({
+        recipient: u._id,
+        'metadata.matchFinishNotifId': String(match._id)
+      }).select('_id');
+      if (existing) continue;
+
+      await Notification.create({
+        recipient: u._id,
+        recipientRole: 'user',
+        type: 'system',
+        title: `Match terminé : DWT vs ${match.opponent} (${match.game})`,
+        message: `Votre replay complet et vos statistiques personnelles du match (${match.scoreDWT ?? 0}-${match.scoreOpponent ?? 0}) sont disponibles dans votre Espace Joueur.`,
+        metadata: {
+          matchId: String(match._id),
+          matchFinishNotifId: String(match._id)
+        }
+      });
+    }
+  } catch (err) {
+    console.error('Erreur notification joueurs fin de match :', err.message);
+  }
+};
+
 // @desc    Mettre à jour un match (statut, score, streaming)
 // @route   PUT /api/matches/:id
 // @access  Privé (Admin/Staff)
@@ -102,8 +181,19 @@ const updateMatch = async (req, res, next) => {
       });
     }
 
-    // Si le match vient d'être marqué comme terminé, générer automatiquement les 2-3 highlights et résoudre les pronostics
+    // Si le match vient d'être marqué comme terminé, récupérer l'enregistrement éventuel, générer les highlights et publier aux joueurs
     if (match.status === 'finished') {
+      const liveRecordedFile = `live-match-${match._id}.webm`;
+      const liveRecordedPath = path.join(UPLOADS_DIR, liveRecordedFile);
+      const hasLiveRecording = fs.existsSync(liveRecordedPath) && fs.statSync(liveRecordedPath).size > 0;
+      if (hasLiveRecording && (!match.vodUrl || match.vodUrl.includes('twitch.tv'))) {
+        match.vodUrl = `/uploads/${liveRecordedFile}`;
+        match.streamUrl = `/uploads/${liveRecordedFile}`;
+        match.isRecorded = true;
+        match.recordedAt = match.recordedAt || new Date();
+        await match.save();
+      }
+
       if (!match.analysis || !match.analysis.highlights || match.analysis.highlights.length === 0) {
         try {
           await buildAndSaveAnalysis(match);
@@ -111,6 +201,12 @@ const updateMatch = async (req, res, next) => {
           console.error('Erreur lors de la génération auto des highlights :', err.message);
         }
       }
+
+      if (!match.vodGridfsFileId && (match.vodUrl || '').includes('/uploads/')) {
+        await persistFullMatchVodToGridFS(match, match.vodUrl);
+      }
+
+      notifyMatchParticipantsOnFinish(match).catch(() => {});
 
       try {
         const { resolvePredictionsForMatch } = require('./predictionController');
@@ -1465,8 +1561,12 @@ const finishLiveMatchAndCreateHighlights = async (req, res, next) => {
       match.recordingDuration = recordingDuration;
     }
 
-    // Générer automatiquement les highlights (style Broadcast Esport DWT) prêts à publier
+    // Générer automatiquement les highlights (style Broadcast Esport DWT) prêts à publier + sync GridFS
     await buildAndSaveAnalysis(match, { recordingDuration, highlightCount: 3 });
+
+    // Sauvegarder également le match complet dans MongoDB GridFS pour lecture directe permanente
+    await persistFullMatchVodToGridFS(match, finalVodUrl);
+    notifyMatchParticipantsOnFinish(match).catch(() => {});
 
     try {
       const { resolvePredictionsForMatch } = require('./predictionController');

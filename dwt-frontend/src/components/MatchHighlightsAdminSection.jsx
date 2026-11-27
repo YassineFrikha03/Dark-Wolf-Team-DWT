@@ -56,6 +56,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
   const [publishingHighlightId, setPublishingHighlightId] = useState(null);
   const [closingMvpVoteId, setClosingMvpVoteId] = useState(null);
   const [activeVideoHighlightId, setActiveVideoHighlightId] = useState(null);
+  const [showFullMatchPlayer, setShowFullMatchPlayer] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Configuration durée réelle et nombre d'extraits (2 ou 3)
@@ -131,6 +132,12 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     filteredMatches[0] ||
     safeMatches[0] ||
     null;
+
+  // Réinitialiser le lecteur plein match lors du changement de match
+  useEffect(() => {
+    setShowFullMatchPlayer(false);
+    setActiveVideoHighlightId(null);
+  }, [currentMatch?._id]);
 
   // Synchroniser la durée affichée lorsque le match sélectionné change
   useEffect(() => {
@@ -873,15 +880,29 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {currentMatch && (
               <>
-                <button
-                  type="button"
-                  className="btn-secondaire"
-                  onClick={() => broadcast?.openStudio(currentMatch)}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer', background: 'rgba(230,0,0,0.12)', borderColor: '#e60000' }}
-                >
-                  <Radio size={13} color="#ff4d4d" />
-                  <span>Direct & Record</span>
-                </button>
+                {(currentMatch.vodUrl || currentMatch.streamUrl) && (
+                  <button
+                    type="button"
+                    className="btn-rejoindre"
+                    onClick={() => setShowFullMatchPlayer((prev) => !prev)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer' }}
+                  >
+                    <Play size={13} fill="#fff" />
+                    <span>{showFullMatchPlayer ? 'Masquer Match Complet' : 'Regarder Match Complet'}</span>
+                  </button>
+                )}
+
+                {currentMatch.status !== 'finished' && (
+                  <button
+                    type="button"
+                    className="btn-secondaire"
+                    onClick={() => broadcast?.openStudio(currentMatch)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '11px', cursor: 'pointer', background: 'rgba(230,0,0,0.12)', borderColor: '#e60000' }}
+                  >
+                    <Radio size={13} color="#ff4d4d" />
+                    <span>Direct & Record</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1062,6 +1083,59 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           </div>
         )}
       </div>
+
+      {/* LECTEUR INTÉGRAL DU MATCH ENREGISTRÉ (SANS REPASSER PAR LE DIFFUSEUR) */}
+      {showFullMatchPlayer && currentMatch && (currentMatch.vodUrl || currentMatch.streamUrl) && (() => {
+        const fullSrc = (currentMatch.vodUrl || currentMatch.streamUrl || '').split('#')[0];
+        const isNativeFull = isNativeMediaUrl(fullSrc);
+        const embedFull = !isNativeFull ? getCleanEmbedUrl(fullSrc) : '';
+
+        return (
+          <div className="dash-card" style={{ padding: '20px', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <span className="dash-card-title">
+                  MATCH COMPLET ENREGISTRÉ : DWT VS {currentMatch.opponent?.toUpperCase()} ({formatDurationReadable(effectiveTotalSec)})
+                </span>
+                <div style={{ color: '#94a3b8', fontSize: '12px', marginTop: '2px' }}>
+                  Lecture intégrale enregistrée en base de données — disponible à tout moment sans repasser par le diffuseur.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFullMatchPlayer(false)}
+                style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', borderRadius: '6px', padding: '6px 12px', fontSize: '11px', fontWeight: '700', cursor: 'pointer' }}
+              >
+                Fermer le lecteur
+              </button>
+            </div>
+
+            <div style={{ position: 'relative', width: '100%', maxHeight: '460px', borderRadius: '10px', overflow: 'hidden', background: '#000', border: '1px solid rgba(255,255,255,0.1)' }}>
+              {isNativeFull ? (
+                <video
+                  key={fullSrc}
+                  src={getImageUrl(fullSrc)}
+                  controls
+                  autoPlay
+                  playsInline
+                  style={{ width: '100%', maxHeight: '460px', display: 'block', background: '#000' }}
+                />
+              ) : embedFull ? (
+                <iframe
+                  src={embedFull}
+                  title={`Match complet DWT vs ${currentMatch.opponent}`}
+                  style={{ width: '100%', height: '420px', border: 'none' }}
+                  allowFullScreen
+                />
+              ) : (
+                <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', fontSize: '12px' }}>
+                  Source externe : <a href={fullSrc} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>Ouvrir la vidéo complète</a>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* HIGHLIGHTS CRÉÉS POUR CE MATCH */}
       <div className="dash-card" style={{ padding: '20px' }}>

@@ -214,9 +214,10 @@ export const BroadcastProvider = ({ children }) => {
         syncActiveMatch(finishRes.data.match);
       }
       setUploadProgress(100);
-      notifyStatus('Match enregistré et highlights créés (prêts à publier)', 'success');
+      notifyStatus('Match terminé, enregistré et highlights créés (prêts à publier)', 'success');
       setElapsedTime(0);
       setIsStudioOpen(false);
+      syncActiveMatch(null);
       window.dispatchEvent(new Event('dwt_matches_updated'));
       return finishRes.data?.match || null;
     } catch (err) {
