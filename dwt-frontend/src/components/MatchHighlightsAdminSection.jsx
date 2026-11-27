@@ -1168,7 +1168,7 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                             }}
                             style={{ width: '100%', maxHeight: '190px', display: 'block' }}
                           />
-                        ) : embedSrc && embedSrc.includes('youtube') ? (
+                        ) : embedSrc && (embedSrc.includes('youtube') || embedSrc.includes('player.twitch.tv') || embedSrc.includes('player.kick.com')) ? (
                           <iframe
                             src={embedSrc}
                             title={hl.title}

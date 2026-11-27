@@ -6,7 +6,7 @@ const newsSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Le titre de l\'article est obligatoire'],
       trim: true,
-      maxlength: 150
+      maxlength: 300
     },
     slug: {
       type: String,
@@ -17,7 +17,7 @@ const newsSchema = new mongoose.Schema(
     summary: {
       type: String,
       required: [true, 'Le résumé est obligatoire'],
-      maxlength: 300
+      maxlength: 600
     },
     content: {
       type: String,

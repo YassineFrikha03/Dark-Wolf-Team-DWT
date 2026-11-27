@@ -42,6 +42,23 @@ export const getCleanEmbedUrl = (url = '') => {
     return clean.includes('?') ? `${clean}&autoplay=1` : `${clean}?autoplay=1`;
   }
 
+  // Twitch channel URL: https://www.twitch.tv/channel
+  if (clean.includes('twitch.tv/') && !clean.includes('player.twitch.tv')) {
+    const channel = clean.split('twitch.tv/')[1]?.split('/')[0]?.split('?')[0];
+    if (channel && channel !== 'twitch.tv') {
+      const host = typeof window !== 'undefined' ? (window.location.hostname || 'localhost') : 'localhost';
+      return `https://player.twitch.tv/?channel=${channel}&parent=${host}&parent=localhost&parent=127.0.0.1&autoplay=true`;
+    }
+  }
+
+  // Kick channel URL: https://kick.com/channel
+  if (clean.includes('kick.com/') && !clean.includes('player.kick.com')) {
+    const channel = clean.split('kick.com/')[1]?.split('/')[0]?.split('?')[0];
+    if (channel) {
+      return `https://player.kick.com/${channel}`;
+    }
+  }
+
   // Si c'est un fichier vidéo uploadé sur le serveur backend (ex: /uploads/video-123.mp4)
   if (clean.startsWith('/uploads/') || clean.startsWith('uploads/')) {
     const backendUrl = import.meta.env.VITE_BACKEND_URL || '';

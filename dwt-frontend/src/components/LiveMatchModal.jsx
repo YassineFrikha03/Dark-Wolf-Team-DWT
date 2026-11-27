@@ -28,8 +28,12 @@ import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { SOCIAL_LINKS } from '../config/socialLinks';
 import { parseMediaFragmentBounds } from './VideoPlayerModal';
+import { useBroadcast } from '../context/BroadcastContext';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
+  const broadcast = useBroadcast();
+  const liveStreamVideoRef = React.useRef(null);
+  const [liveReloadKey, setLiveReloadKey] = useState(0);
   const [reactions, setReactions] = useState([]);
   const [cheerCount, setCheerCount] = useState(1280);
   const [hasCheered, setHasCheered] = useState(false);
@@ -95,12 +99,32 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
     };
   }, [isOpen, match?._id]);
 
+  // Attacher directement le flux MediaStream local sans latence lorsque l'admin diffuse ce match en direct
+  const isLocalActiveStream = Boolean(
+    isOpen &&
+      match?._id &&
+      (match.status === 'live' || match.isLive) &&
+      !selectedHighlight &&
+      broadcast?.isBroadcasting &&
+      broadcast?.activeMatch?._id === match._id &&
+      broadcast?.mediaStreamRef?.current
+  );
+
+  useEffect(() => {
+    if (isLocalActiveStream && liveStreamVideoRef.current && broadcast?.mediaStreamRef?.current) {
+      liveStreamVideoRef.current.srcObject = broadcast.mediaStreamRef.current;
+      liveStreamVideoRef.current.play().catch(() => {});
+    }
+  }, [isLocalActiveStream, broadcast?.isBroadcasting, broadcast?.activeMatch?._id]);
+
   // Écouter la fin du stream en direct pour charger immédiatement le replay + highlights créés
   useEffect(() => {
     if (!isOpen || !match?._id || typeof BroadcastChannel === 'undefined') return;
     const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
     bc.onmessage = (event) => {
-      if (event.data?.type === 'LIVE_ENDED') {
+      if (event.data?.type === 'LIVE_STARTED') {
+        setLiveReloadKey((k) => k + 1);
+      } else if (event.data?.type === 'LIVE_ENDED') {
         API.get(`/matches/${match._id}/analysis`)
           .then((res) => {
             if (res.data?.analysis) setAnalysisData(res.data.analysis);
@@ -754,14 +778,57 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal }) => {
                 boxShadow: '0 15px 40px rgba(0,0,0,0.8), 0 0 25px rgba(230,0,0,0.2)',
               }}
             >
-              {isNativeVideo ? (
+              {isLocalActiveStream ? (
                 <div style={{ position: 'absolute', inset: 0, background: '#000' }}>
                   <video
-                    key={currentVideoSource}
+                    ref={liveStreamVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    controls
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      background: '#04060a'
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: 'rgba(5, 8, 14, 0.85)',
+                      backdropFilter: 'blur(8px)',
+                      border: '1px solid #e60000',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '10px',
+                      fontWeight: '900',
+                      color: '#ff4d4d',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <Radio size={12} color="#ff4d4d" className="animate-pulse" />
+                    <span>DIFFUSEUR NATIF DWT EN DIRECT</span>
+                  </div>
+                </div>
+              ) : isNativeVideo ? (
+                <div style={{ position: 'absolute', inset: 0, background: '#000' }}>
+                  <video
+                    key={`${currentVideoSource}_${liveReloadKey}`}
                     src={getImageUrl(currentVideoSource)}
                     controls
                     autoPlay
                     playsInline
+                    onError={() => {
+                      if (isLive) {
+                        setTimeout(() => setLiveReloadKey((k) => k + 1), 2000);
+                      }
+                    }}
                     onLoadedMetadata={(e) => {
                       if (
                         activeClipBounds.start > 0 &&

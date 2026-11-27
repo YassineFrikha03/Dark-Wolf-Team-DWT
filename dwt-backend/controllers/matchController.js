@@ -1123,9 +1123,14 @@ ${statsSummaryText}
 
 Retrouvez l'intégralité du replay et votez pour le MVP dans l'espace de visionnage officiel.`;
 
+      const rawNewsTitle = `[MATCH RECAP] DWT vs ${match.opponent} : ${effectiveTitle}`;
+      const safeNewsTitle = rawNewsTitle.length > 280 ? `${rawNewsTitle.slice(0, 277)}...` : rawNewsTitle;
+      const rawNewsSummary = `Retour d'analyse sur le match ${match.game} face à ${match.opponent}. Découverte du highlight de ${highlight.player} et statistiques complètes.`;
+      const safeNewsSummary = rawNewsSummary.length > 560 ? `${rawNewsSummary.slice(0, 557)}...` : rawNewsSummary;
+
       const newNews = await News.create({
-        title: `[MATCH RECAP] DWT vs ${match.opponent} : ${effectiveTitle}`,
-        summary: `Retour d'analyse sur le match ${match.game} face à ${match.opponent}. Découverte du highlight de ${highlight.player} et statistiques complètes.`,
+        title: safeNewsTitle,
+        summary: safeNewsSummary,
         content: articleContent,
         coverImage: effectiveThumbnail,
         category: 'Esport',
@@ -1353,7 +1358,9 @@ const startLiveMatchStream = async (req, res, next) => {
     fs.writeFileSync(liveFilePath, Buffer.alloc(0));
 
     match.status = 'live';
+    match.broadcastMode = 'native';
     match.streamUrl = `/uploads/${liveFileName}`;
+    match.vodUrl = `/uploads/${liveFileName}`;
     match.isRecorded = true;
     await match.save();
 
@@ -1413,6 +1420,7 @@ const finishLiveMatchAndCreateHighlights = async (req, res, next) => {
     const recordingDuration = Number(req.body?.recordingDuration || 0);
 
     match.status = 'finished';
+    match.broadcastMode = 'native';
     match.vodUrl = finalVodUrl;
     match.streamUrl = finalVodUrl;
     match.isRecorded = true;

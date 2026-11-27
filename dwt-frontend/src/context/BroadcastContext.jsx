@@ -19,8 +19,22 @@ export const BroadcastProvider = ({ children }) => {
   const mediaStreamRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
+  const chunksStreamedBytesRef = useRef(0);
+  const chunkErrorsRef = useRef(0);
+  const activeMatchRef = useRef(null);
+  const isBroadcastingRef = useRef(false);
   const timerRef = useRef(null);
   const previewVideoElRef = useRef(null);
+
+  const syncActiveMatch = (matchObj) => {
+    activeMatchRef.current = matchObj || null;
+    setActiveMatch(matchObj || null);
+  };
+
+  const syncIsBroadcasting = (val) => {
+    isBroadcastingRef.current = Boolean(val);
+    setIsBroadcasting(Boolean(val));
+  };
 
   const notifyStatus = (text, type = 'info') => {
     setBroadcastMessage({ text, type, id: Date.now() });
@@ -63,11 +77,11 @@ export const BroadcastProvider = ({ children }) => {
       previewVideoElRef.current.srcObject = null;
     }
     setIsCapturing(false);
-    setIsBroadcasting(false);
+    syncIsBroadcasting(false);
   };
 
   const startCapture = async (matchObj = null) => {
-    if (matchObj) setActiveMatch(matchObj);
+    if (matchObj) syncActiveMatch(matchObj);
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
@@ -131,7 +145,8 @@ export const BroadcastProvider = ({ children }) => {
   };
 
   const stopBroadcastAndSave = async () => {
-    const targetMatch = activeMatch;
+    const targetMatch = activeMatchRef.current || activeMatch;
+    const wasBroadcasting = isBroadcastingRef.current;
     const recorder = mediaRecorderRef.current;
 
     if (recorder && recorder.state !== 'inactive') {
@@ -147,7 +162,10 @@ export const BroadcastProvider = ({ children }) => {
 
     stopCapture();
 
-    if (!targetMatch?._id) {
+    const chunks = recordedChunksRef.current;
+    const streamedBytes = chunksStreamedBytesRef.current;
+
+    if (!targetMatch?._id || (!wasBroadcasting && chunks.length === 0 && streamedBytes === 0)) {
       setElapsedTime(0);
       return null;
     }
@@ -158,27 +176,33 @@ export const BroadcastProvider = ({ children }) => {
       bc.close();
     }
 
-    const chunks = recordedChunksRef.current;
     const recordedDurationSeconds = Math.max(elapsedTime, 1);
 
     try {
       notifyStatus('Fin du stream : enregistrement du match et création des highlights Broadcast...', 'info');
       setIsUploading(true);
+      setUploadProgress(streamedBytes > 0 && chunkErrorsRef.current === 0 ? 85 : 0);
 
       let uploadedVodUrl = '';
-      if (chunks.length > 0) {
-        const blob = new Blob(chunks, { type: 'video/webm' });
-        const formData = new FormData();
-        formData.append('file', blob, `match-vod-${targetMatch._id}-${Date.now()}.webm`);
+      const needFallbackFullUpload = chunks.length > 0 && (streamedBytes === 0 || chunkErrorsRef.current > 0);
+      if (needFallbackFullUpload) {
+        try {
+          const blob = new Blob(chunks, { type: 'video/webm' });
+          const formData = new FormData();
+          formData.append('file', blob, `match-vod-${targetMatch._id}-${Date.now()}.webm`);
 
-        const uploadRes = await API.post('/upload', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          onUploadProgress: (progressEvent) => {
-            const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
-            setUploadProgress(percent);
-          }
-        });
-        uploadedVodUrl = uploadRes.data?.path || uploadRes.data?.url || '';
+          const uploadRes = await API.post('/upload', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (progressEvent) => {
+              const percent = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
+              setUploadProgress(percent);
+            }
+          });
+          uploadedVodUrl = uploadRes.data?.path || uploadRes.data?.url || '';
+        } catch (uploadErr) {
+          console.warn('Upload complet fallback échoué, bascule sur live-match serveur :', uploadErr?.message);
+          uploadedVodUrl = '';
+        }
       }
 
       const finishRes = await API.post(`/matches/${targetMatch._id}/live-finish`, {
@@ -186,6 +210,10 @@ export const BroadcastProvider = ({ children }) => {
         recordingDuration: recordedDurationSeconds
       });
 
+      if (finishRes.data?.match) {
+        syncActiveMatch(finishRes.data.match);
+      }
+      setUploadProgress(100);
       notifyStatus('Match enregistré et highlights créés (prêts à publier)', 'success');
       setElapsedTime(0);
       setIsStudioOpen(false);
@@ -193,19 +221,24 @@ export const BroadcastProvider = ({ children }) => {
       return finishRes.data?.match || null;
     } catch (err) {
       console.error('Erreur sauvegarde VOD :', err);
-      notifyStatus('Erreur lors de la sauvegarde du match et des highlights', 'error');
+      notifyStatus(
+        err.response?.data?.message || 'Erreur lors de la sauvegarde du match et des highlights',
+        'error'
+      );
       return null;
     } finally {
       setIsUploading(false);
       setUploadProgress(0);
       recordedChunksRef.current = [];
+      chunksStreamedBytesRef.current = 0;
+      chunkErrorsRef.current = 0;
     }
   };
 
   const startLiveBroadcast = async (matchObj = null) => {
-    const targetMatch = matchObj || activeMatch;
+    const targetMatch = matchObj || activeMatchRef.current || activeMatch;
     if (!targetMatch?._id) return;
-    setActiveMatch(targetMatch);
+    syncActiveMatch(targetMatch);
 
     if (!mediaStreamRef.current) {
       const stream = await startCapture(targetMatch);
@@ -214,9 +247,14 @@ export const BroadcastProvider = ({ children }) => {
 
     try {
       recordedChunksRef.current = [];
+      chunksStreamedBytesRef.current = 0;
+      chunkErrorsRef.current = 0;
       setElapsedTime(0);
 
-      await API.post(`/matches/${targetMatch._id}/live-start`);
+      const liveStartRes = await API.post(`/matches/${targetMatch._id}/live-start`);
+      if (liveStartRes.data?.match) {
+        syncActiveMatch(liveStartRes.data.match);
+      }
 
       const options = { mimeType: 'video/webm;codecs=vp9,opus' };
       if (!MediaRecorder.isTypeSupported(options.mimeType)) {
@@ -239,7 +277,13 @@ export const BroadcastProvider = ({ children }) => {
           chunkFd.append('chunk', event.data, 'chunk.webm');
           API.post(`/matches/${targetMatch._id}/live-chunk`, chunkFd, {
             headers: { 'Content-Type': 'multipart/form-data' }
-          }).catch(() => {});
+          })
+            .then(() => {
+              chunksStreamedBytesRef.current += event.data.size;
+            })
+            .catch(() => {
+              chunkErrorsRef.current += 1;
+            });
 
           if (bc) {
             event.data.arrayBuffer().then((buf) => {
@@ -250,18 +294,18 @@ export const BroadcastProvider = ({ children }) => {
       };
 
       recorder.start(2000);
-      setIsBroadcasting(true);
+      syncIsBroadcasting(true);
       notifyStatus('Match publié EN DIRECT ! Vous pouvez maintenant visiter n\'importe quelle page du site sans couper le stream.', 'success');
       window.dispatchEvent(new Event('dwt_matches_updated'));
     } catch (err) {
       console.error('Erreur démarrage recorder :', err);
-      notifyStatus('Erreur lors du démarrage du stream direct', 'error');
+      notifyStatus(err.response?.data?.message || 'Erreur lors du démarrage du stream direct', 'error');
     }
   };
 
   const openStudio = (matchObj) => {
     if (matchObj) {
-      setActiveMatch(matchObj);
+      syncActiveMatch(matchObj);
     }
     setIsStudioOpen(true);
   };

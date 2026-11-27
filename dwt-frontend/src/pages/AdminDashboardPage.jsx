@@ -423,8 +423,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     matchDate: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
     format: 'BO3',
     status: 'upcoming',
-    broadcastMode: 'external',
-    streamUrl: 'https://www.twitch.tv/darkw0lfteam',
+    broadcastMode: 'native',
+    streamUrl: '',
     scoreDWT: 0,
     scoreOpponent: 0
   });
@@ -1721,7 +1721,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       format: match.format || 'BO3',
       status: match.status || 'live',
       broadcastMode: inferredMode,
-      streamUrl: match.streamUrl || 'https://www.twitch.tv/darkw0lfteam',
+      streamUrl: inferredMode === 'native' ? (match.streamUrl || '') : (match.streamUrl || 'https://www.twitch.tv/darkw0lfteam'),
       scoreDWT: match.scoreDWT ?? 0,
       scoreOpponent: match.scoreOpponent ?? 0
     });
@@ -1782,6 +1782,11 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const handleToggleMatchLive = async (match) => {
     try {
       const newStatus = match.status === 'live' ? 'finished' : 'live';
+      if (newStatus === 'finished' && broadcast?.isBroadcasting && broadcast?.activeMatch?._id === match._id) {
+        await broadcast.stopBroadcastAndSave();
+        await refreshMatchesOnly();
+        return;
+      }
       const res = await API.put(`/matches/${match._id}`, { status: newStatus });
       if (res.data?.success) {
         setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));

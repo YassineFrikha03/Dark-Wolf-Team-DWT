@@ -49,7 +49,7 @@ const matchSchema = new mongoose.Schema(
     broadcastMode: {
       type: String,
       enum: ['native', 'external'],
-      default: 'external'
+      default: 'native'
     },
     vodUrl: {
       type: String,

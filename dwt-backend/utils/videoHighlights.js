@@ -47,7 +47,7 @@ const getExactVideoDurationSeconds = (filePath) => {
       return resolve(0);
     }
 
-    execFile(ffmpegPath, ['-i', filePath, '-f', 'null', '-'], { maxBuffer: 1024 * 1024 * 4 }, (err, stdout, stderr) => {
+    execFile(ffmpegPath, ['-i', filePath, '-f', 'null', '-'], { maxBuffer: 1024 * 1024 * 4, timeout: 20000 }, (err, stdout, stderr) => {
       const output = `${stdout || ''}\n${stderr || ''}`;
 
       const timeMatches = [...output.matchAll(/time=(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/g)];
@@ -79,8 +79,8 @@ const detectScenePeakTimestamps = (filePath) => {
 
     execFile(
       ffmpegPath,
-      ['-i', filePath, '-vf', 'select=gt(scene\\,0.12),showinfo', '-f', 'null', '-'],
-      { maxBuffer: 1024 * 1024 * 6 },
+      ['-i', filePath, '-vf', 'fps=1,scale=320:-1,select=gt(scene\\,0.12),showinfo', '-f', 'null', '-'],
+      { maxBuffer: 1024 * 1024 * 6, timeout: 25000 },
       (err, stdout, stderr) => {
         const output = `${stdout || ''}\n${stderr || ''}`;
         const matches = [...output.matchAll(/pts_time:([0-9.]+)/g)].map((m) => parseFloat(m[1]));
