@@ -44,7 +44,7 @@ const matchSchema = new mongoose.Schema(
     },
     streamUrl: {
       type: String,
-      default: 'https://www.twitch.tv/darkw0lfteam'
+      default: ''
     },
     broadcastMode: {
       type: String,
