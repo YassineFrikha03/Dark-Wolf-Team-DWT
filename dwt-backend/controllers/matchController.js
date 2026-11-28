@@ -12,10 +12,15 @@ const {
   UPLOADS_DIR,
   resolveLocalUploadPath,
   getExactVideoDurationSeconds,
+  remuxSeekableMedia,
   detectScenePeakTimestamps,
   cutHighlightClip,
   concatHighlightClips
 } = require('../utils/videoHighlights');
+
+// Tampon mémoire temps réel des segments WebM pour lecture fluide 60 FPS MSE des spectateurs
+const liveStreamBuffers = new Map();
+const MAX_BUFFERED_LIVE_CHUNKS = 90;
 
 // @desc    Obtenir tous les matchs avec filtres (statut, jeu)
 // @route   GET /api/matches
@@ -88,10 +93,10 @@ const createMatch = async (req, res, next) => {
   }
 };
 
-const MAX_FULL_VOD_GRIDFS_BYTES = 400 * 1024 * 1024; // 400 Mo max en GridFS pour le replay intégral
+const MAX_FULL_VOD_GRIDFS_BYTES = 25 * 1024 * 1024; // 25 Mo max en GridFS pour VOD complète (au-delà, conservé sur /uploads serveur)
 
 /**
- * Enregistre la vidéo intégrale du match dans MongoDB GridFS pour consultation permanente sans repasser par le diffuseur.
+ * Enregistre la vidéo intégrale du match dans MongoDB GridFS si <= 25 Mo, sinon conserve le fichier local /uploads indexé.
  */
 const persistFullMatchVodToGridFS = async (match, candidateUrl = '') => {
   if (!match) return;
@@ -102,7 +107,19 @@ const persistFullMatchVodToGridFS = async (match, candidateUrl = '') => {
   if (!localPath || !fs.existsSync(localPath)) return;
 
   const stat = fs.statSync(localPath);
-  if (stat.size <= 0 || stat.size > MAX_FULL_VOD_GRIDFS_BYTES) return;
+  match.vodFileSizeBytes = stat.size;
+  if (stat.size <= 0 || stat.size > MAX_FULL_VOD_GRIDFS_BYTES) {
+    // Normaliser en chemin relatif /uploads/... et enregistrer la taille sans saturer le quota Atlas
+    const relPath = `/uploads/${path.basename(localPath)}`;
+    if (match.vodUrl !== relPath || match.streamUrl !== relPath) {
+      match.vodUrl = relPath;
+      match.streamUrl = relPath;
+      await match.save();
+    } else {
+      await match.save();
+    }
+    return;
+  }
 
   try {
     const stored = await saveFileToGridFS(localPath, path.basename(localPath), {
@@ -225,6 +242,7 @@ const updateMatch = async (req, res, next) => {
       const liveRecordedPath = path.join(UPLOADS_DIR, liveRecordedFile);
       const hasLiveRecording = fs.existsSync(liveRecordedPath) && fs.statSync(liveRecordedPath).size > 0;
       if (hasLiveRecording && (!match.vodUrl || match.vodUrl.includes('twitch.tv'))) {
+        await remuxSeekableMedia(liveRecordedPath);
         match.vodUrl = `/uploads/${liveRecordedFile}`;
         match.streamUrl = `/uploads/${liveRecordedFile}`;
         match.isRecorded = true;
@@ -428,35 +446,95 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   match.recordingDuration = totalDurationSec;
 
   const requestedCount = totalDurationSec < 5 ? 2 : Number(options.highlightCount) === 2 ? 2 : 3;
-  const phaseLabels = requestedCount === 2
-    ? ['1ère Période', '2ème Période']
-    : ['Temps Fort 1 (Début)', 'Temps Fort 2 (Action Clé)', 'Temps Fort 3 (Fin / Money Time)'];
 
-  const segments = [];
-  // Si des changements de scène importants ont été détectés sur une vidéo longue (>= 30s), centrer les fenêtres sur les pics d'action réels
-  const usablePeaks = scenePeaks.filter((t, idx) => idx === 0 || t - scenePeaks[idx - 1] >= Math.max(4, totalDurationSec / 6));
-  const useSmartPeaks = totalDurationSec >= 30 && usablePeaks.length >= requestedCount;
-  const clipTargetLen = useSmartPeaks ? Math.min(300, Math.max(10, Math.round(totalDurationSec / requestedCount))) : 0;
+  // Sélectionner 4 à 6 temps forts répartis sur TOUTE la durée du match (début -> milieu -> tournants -> money time -> fin)
+  // afin de produire un vrai montage type Real Madrid / Pro Esports YouTube au lieu d'un simple extrait du début.
+  const momentTargetCount = totalDurationSec >= 60 ? 6 : totalDurationSec >= 18 ? 4 : requestedCount;
+  const momentClipSec =
+    totalDurationSec >= 300
+      ? Math.min(22, Math.max(10, Math.round((totalDurationSec * 0.16) / momentTargetCount)))
+      : totalDurationSec >= 45
+      ? Math.min(12, Math.max(7, Math.round((totalDurationSec * 0.4) / momentTargetCount)))
+      : Math.max(2, Math.round(totalDurationSec / momentTargetCount));
 
-  for (let i = 0; i < requestedCount; i++) {
-    let startSec;
-    let endSec;
-    if (useSmartPeaks) {
-      const peakIdx = Math.min(usablePeaks.length - 1, Math.floor((i * usablePeaks.length) / requestedCount));
-      const center = usablePeaks[peakIdx];
-      startSec = Math.max(0, Math.round(center - clipTargetLen / 3));
-      endSec = Math.min(totalDurationSec, startSec + clipTargetLen);
-    } else {
-      startSec = Math.round((totalDurationSec * i) / requestedCount);
-      endSec = Math.round((totalDurationSec * (i + 1)) / requestedCount);
-    }
-    const segDurationSec = Math.max(1, endSec - startSec);
-    segments.push({
+  const momentPhaseNames = ['COUP D ENVOI', 'TEMPS FORT', 'ACTION CLE', 'TOURNANT DU MATCH', 'CLIMAX', 'MONEY TIME & FIN'];
+  const momentWindows = [];
+  for (let m = 0; m < momentTargetCount; m++) {
+    const zoneStart = (totalDurationSec * m) / momentTargetCount;
+    const zoneEnd = (totalDurationSec * (m + 1)) / momentTargetCount;
+    const zonePeaks = scenePeaks.filter((t) => t >= zoneStart && t <= zoneEnd);
+    const centerTime =
+      zonePeaks.length > 0
+        ? zonePeaks[Math.floor(zonePeaks.length / 2)]
+        : zoneStart + (zoneEnd - zoneStart) * (m === momentTargetCount - 1 ? 0.65 : 0.45);
+    const startSec = Math.max(0, Math.min(totalDurationSec - momentClipSec, Math.round(centerTime - momentClipSec / 3)));
+    const endSec = Math.min(totalDurationSec, startSec + momentClipSec);
+    const durSec = Math.max(1, endSec - startSec);
+    momentWindows.push({
       startSeconds: startSec,
       endSeconds: endSec,
-      durationSec: segDurationSec,
-      duration: formatSecondsToMMSS(segDurationSec),
-      clipTimestamp: `${formatSecondsToMMSS(startSec)} -> ${formatSecondsToMMSS(endSec)} (${phaseLabels[i]})`
+      durationSec: durSec,
+      phaseLabel: momentPhaseNames[Math.min(momentPhaseNames.length - 1, Math.round((m / Math.max(1, momentTargetCount - 1)) * (momentPhaseNames.length - 1)))]
+    });
+  }
+
+  // Segments descriptifs affichés pour les 3 cartes Highlights
+  const phaseLabels = requestedCount === 2
+    ? ['Best-Of Complet (Tout le Match)', 'Money Time & Actions Clés']
+    : [
+        `Résumé Officiel Complet (${momentWindows.length} Temps Forts • 00:00 -> ${formatSecondsToMMSS(totalDurationSec)})`,
+        'Actions Décisives & Tournants du Match',
+        'Money Time & Séquence Finale'
+      ];
+
+  const segments = [];
+  if (requestedCount === 2) {
+    const fullReelDur = momentWindows.reduce((acc, w) => acc + w.durationSec, 0);
+    const finSlice = momentWindows.slice(Math.floor(momentWindows.length / 2));
+    const finDur = finSlice.reduce((acc, w) => acc + w.durationSec, 0);
+    segments.push({
+      startSeconds: momentWindows[0]?.startSeconds || 0,
+      endSeconds: momentWindows[momentWindows.length - 1]?.endSeconds || totalDurationSec,
+      durationSec: fullReelDur,
+      duration: formatSecondsToMMSS(fullReelDur),
+      clipTimestamp: `00:00 -> ${formatSecondsToMMSS(totalDurationSec)} (${phaseLabels[0]})`
+    });
+    segments.push({
+      startSeconds: finSlice[0]?.startSeconds || 0,
+      endSeconds: totalDurationSec,
+      durationSec: finDur,
+      duration: formatSecondsToMMSS(finDur),
+      clipTimestamp: `${formatSecondsToMMSS(finSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(totalDurationSec)} (${phaseLabels[1]})`
+    });
+  } else {
+    const fullReelDur = momentWindows.reduce((acc, w) => acc + w.durationSec, 0);
+    const midIdxStart = Math.min(momentWindows.length - 1, 1);
+    const midIdxEnd = Math.max(midIdxStart + 1, Math.ceil(momentWindows.length * 0.72));
+    const midSlice = momentWindows.slice(midIdxStart, midIdxEnd);
+    const midDur = midSlice.reduce((acc, w) => acc + w.durationSec, 0);
+    const endSlice = momentWindows.slice(-Math.min(2, momentWindows.length));
+    const endDur = endSlice.reduce((acc, w) => acc + w.durationSec, 0);
+
+    segments.push({
+      startSeconds: 0,
+      endSeconds: totalDurationSec,
+      durationSec: fullReelDur,
+      duration: formatSecondsToMMSS(fullReelDur),
+      clipTimestamp: `00:00 -> ${formatSecondsToMMSS(totalDurationSec)} (${momentWindows.length} Temps Forts)`
+    });
+    segments.push({
+      startSeconds: midSlice[0]?.startSeconds || 0,
+      endSeconds: midSlice[midSlice.length - 1]?.endSeconds || totalDurationSec,
+      durationSec: midDur,
+      duration: formatSecondsToMMSS(midDur),
+      clipTimestamp: `${formatSecondsToMMSS(midSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(midSlice[midSlice.length - 1]?.endSeconds || totalDurationSec)} (Actions Clés)`
+    });
+    segments.push({
+      startSeconds: endSlice[0]?.startSeconds || 0,
+      endSeconds: totalDurationSec,
+      durationSec: endDur,
+      duration: formatSecondsToMMSS(endDur),
+      clipTimestamp: `${formatSecondsToMMSS(endSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(totalDurationSec)} (Money Time)`
     });
   }
 
@@ -797,35 +875,77 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       ];
     }
 
-    // Création de 2 à 3 highlights alignés sur la durée réelle du match + découpage physique FFmpeg si vidéo locale
+    // Découpage réel des moments forts sur TOUTE la partie + assemblage en 3 montages Broadcast (type Real Madrid / Pro Esports)
     const baseThumbnail = match.opponentLogo || '/backgrounds/bg-red-moon-pack.png';
     const isDirectStreamOrFile =
       rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
-    // Découpage réel sur disque en extraits MP4 indépendants avec habillage Broadcast Esport DWT
     const cutTimestampSuffix = Date.now();
     const hudOverlayText = `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`;
-    const cutUrls = await Promise.all(
-      segments.map((seg, idx) => {
-        if (!localVideoPath) return Promise.resolve(null);
-        const clipFileName = `hl_${match._id}_${idx + 1}_${cutTimestampSuffix}.mp4`;
-        return cutHighlightClip(localVideoPath, seg.startSeconds, seg.durationSec, clipFileName, {
-          overlayText: hudOverlayText
-        });
-      })
-    );
 
-    // Si plusieurs extraits sont découpés sur un vrai match (>= 9s), créer aussi un montage Best-Of complet
+    // 1. Découper tous les moments d'action (du début à la fin du match) en MP4 720p30 optimisés
+    const momentUrls = [];
+    if (localVideoPath) {
+      const results = await Promise.all(
+        momentWindows.map((win, idx) => {
+          const momentFile = `hl_${match._id}_m${idx + 1}_${cutTimestampSuffix}.mp4`;
+          return cutHighlightClip(localVideoPath, win.startSeconds, win.durationSec, momentFile, {
+            overlayText: hudOverlayText,
+            phaseLabel: win.phaseLabel
+          });
+        })
+      );
+      momentUrls.push(...results);
+    }
+
+    const validMomentUrls = momentUrls.filter(Boolean);
     let montageUrl = null;
-    const validCutUrls = cutUrls.filter(Boolean);
-    if (localVideoPath && totalDurationSec >= 9 && validCutUrls.length >= 2) {
-      const montageFileName = `hl_${match._id}_bestof_${cutTimestampSuffix}.mp4`;
-      montageUrl = await concatHighlightClips(validCutUrls, montageFileName);
+    let midMontageUrl = null;
+    let endMontageUrl = null;
+
+    if (localVideoPath && validMomentUrls.length >= 2) {
+      const fullBestOfFile = `hl_${match._id}_bestof_${cutTimestampSuffix}.mp4`;
+      montageUrl = await concatHighlightClips(validMomentUrls, fullBestOfFile);
+
+      if (requestedCount === 3) {
+        const midSliceUrls = validMomentUrls.slice(
+          Math.min(validMomentUrls.length - 1, 1),
+          Math.max(2, Math.ceil(validMomentUrls.length * 0.75))
+        );
+        const midFile = `hl_${match._id}_mid_${cutTimestampSuffix}.mp4`;
+        midMontageUrl = midSliceUrls.length >= 2 ? await concatHighlightClips(midSliceUrls, midFile) : (midSliceUrls[0] || null);
+
+        const endSliceUrls = validMomentUrls.slice(-Math.min(2, validMomentUrls.length));
+        const endFile = `hl_${match._id}_final_${cutTimestampSuffix}.mp4`;
+        endMontageUrl = endSliceUrls.length >= 2 ? await concatHighlightClips(endSliceUrls, endFile) : (endSliceUrls[0] || null);
+      } else {
+        const endSliceUrls = validMomentUrls.slice(Math.floor(validMomentUrls.length / 2));
+        const endFile = `hl_${match._id}_final_${cutTimestampSuffix}.mp4`;
+        endMontageUrl = endSliceUrls.length >= 2 ? await concatHighlightClips(endSliceUrls, endFile) : (endSliceUrls[0] || null);
+      }
+
+      // Nettoyer les sous-segments temporaires déjà assemblés dans les 3 montages finaux
+      const keepSet = new Set([montageUrl, midMontageUrl, endMontageUrl].filter(Boolean));
+      validMomentUrls.forEach((u) => {
+        if (!keepSet.has(u)) {
+          const tmpPath = resolveLocalUploadPath(u);
+          if (tmpPath && fs.existsSync(tmpPath)) {
+            try {
+              fs.unlinkSync(tmpPath);
+            } catch {}
+          }
+        }
+      });
+    } else if (validMomentUrls.length === 1) {
+      montageUrl = validMomentUrls[0];
     }
 
     const buildSegmentVideoUrl = (seg, idx) => {
       if (idx === 0 && montageUrl) return montageUrl;
-      if (cutUrls[idx]) return cutUrls[idx];
+      if (idx === 1 && midMontageUrl) return midMontageUrl;
+      if (idx === 1 && requestedCount === 2 && endMontageUrl) return endMontageUrl;
+      if (idx === 2 && endMontageUrl) return endMontageUrl;
+      if (validMomentUrls[idx]) return validMomentUrls[idx];
       if (!rawBaseVideoUrl) return '';
       if (isDirectStreamOrFile) {
         return `${rawBaseVideoUrl}#t=${seg.startSeconds},${seg.endSeconds}`;
@@ -1556,6 +1676,16 @@ const startLiveMatchStream = async (req, res, next) => {
     const liveFilePath = path.join(UPLOADS_DIR, liveFileName);
     fs.writeFileSync(liveFilePath, Buffer.alloc(0));
 
+    // Initialiser le tampon mémoire MSE temps réel pour lecture fluide sans lag
+    liveStreamBuffers.set(String(match._id), {
+      mimeType: req.body?.mimeType || 'video/webm;codecs=vp8,opus',
+      initChunk: null,
+      chunks: [],
+      nextIndex: 0,
+      isLive: true,
+      updatedAt: Date.now()
+    });
+
     match.status = 'live';
     match.broadcastMode = 'native';
     match.streamUrl = `/uploads/${liveFileName}`;
@@ -1600,16 +1730,86 @@ const appendLiveMatchChunk = async (req, res, next) => {
       fs.mkdirSync(UPLOADS_DIR, { recursive: true });
     }
 
-    const liveFilePath = path.join(UPLOADS_DIR, `live-match-${req.params.id}.webm`);
+    const matchKey = String(req.params.id);
+    const liveFilePath = path.join(UPLOADS_DIR, `live-match-${matchKey}.webm`);
     fs.appendFileSync(liveFilePath, chunkBuffer);
+
+    let streamState = liveStreamBuffers.get(matchKey);
+    if (!streamState) {
+      streamState = {
+        mimeType: req.headers['x-stream-mimetype'] || 'video/webm;codecs=vp8,opus',
+        initChunk: null,
+        chunks: [],
+        nextIndex: 0,
+        isLive: true,
+        updatedAt: Date.now()
+      };
+      liveStreamBuffers.set(matchKey, streamState);
+    }
+
+    const chunkCopy = Buffer.from(chunkBuffer);
+    if (streamState.nextIndex === 0 && !streamState.initChunk) {
+      streamState.initChunk = chunkCopy;
+    }
+    streamState.chunks.push({ index: streamState.nextIndex, buffer: chunkCopy, ts: Date.now() });
+    streamState.nextIndex += 1;
+    streamState.updatedAt = Date.now();
+
+    if (streamState.chunks.length > MAX_BUFFERED_LIVE_CHUNKS) {
+      streamState.chunks = streamState.chunks.slice(-MAX_BUFFERED_LIVE_CHUNKS);
+    }
 
     res.status(200).json({
       success: true,
-      bytesAppended: chunkBuffer.length
+      bytesAppended: chunkBuffer.length,
+      chunkIndex: streamState.nextIndex - 1
     });
   } catch (error) {
     next(error);
   }
+};
+
+// @desc    Fournir les derniers segments vidéo MSE aux spectateurs en direct pour lecture fluide 60 FPS
+// @route   GET /api/matches/:id/live-feed
+// @access  Public
+const getLiveMatchFeed = async (req, res) => {
+  const matchKey = String(req.params.id);
+  const fromParam = parseInt(req.query.from, 10);
+  const streamState = liveStreamBuffers.get(matchKey);
+
+  if (!streamState) {
+    return res.status(200).json({
+      success: true,
+      isLive: false,
+      mimeType: 'video/webm;codecs=vp8,opus',
+      initChunk: null,
+      chunks: [],
+      nextIndex: 0
+    });
+  }
+
+  let selectedChunks = [];
+  let includeInit = false;
+
+  if (Number.isNaN(fromParam) || fromParam <= 0) {
+    includeInit = Boolean(streamState.initChunk);
+    // Nouveaux spectateurs : envoyer l'en-tête d'initialisation + les 3 derniers chunks (~3s) pour démarrer au direct sans latence
+    selectedChunks = streamState.chunks.filter((c) => c.index > 0).slice(-3);
+  } else {
+    selectedChunks = streamState.chunks.filter((c) => c.index >= fromParam).slice(0, 8);
+  }
+
+  return res.status(200).json({
+    success: true,
+    isLive: streamState.isLive,
+    mimeType: streamState.mimeType,
+    initChunk: includeInit && streamState.initChunk ? streamState.initChunk.toString('base64') : null,
+    chunks: selectedChunks.map((c) => ({
+      index: c.index,
+      data: c.buffer.toString('base64')
+    })),
+    nextIndex: streamState.nextIndex
+  });
 };
 
 // @desc    Terminer le stream live, sauvegarder l'enregistrement et créer automatiquement les highlights
@@ -1622,13 +1822,29 @@ const finishLiveMatchAndCreateHighlights = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Match introuvable' });
     }
 
-    const uploadedVodUrl = req.body?.vodUrl;
+    const matchKey = String(match._id);
+    const streamState = liveStreamBuffers.get(matchKey);
+    if (streamState) {
+      streamState.isLive = false;
+      setTimeout(() => liveStreamBuffers.delete(matchKey), 15000);
+    }
+
+    const rawBodyVodUrl = (req.body?.vodUrl || '').trim();
+    const uploadedVodUrl = rawBodyVodUrl.includes('/uploads/')
+      ? `/uploads/${path.basename(rawBodyVodUrl.split('#')[0])}`
+      : rawBodyVodUrl;
     const liveRecordedFile = `live-match-${match._id}.webm`;
     const liveRecordedPath = path.join(UPLOADS_DIR, liveRecordedFile);
     const hasLiveRecording = fs.existsSync(liveRecordedPath) && fs.statSync(liveRecordedPath).size > 0;
 
     const finalVodUrl = uploadedVodUrl || (hasLiveRecording ? `/uploads/${liveRecordedFile}` : match.vodUrl || match.streamUrl);
     const recordingDuration = Number(req.body?.recordingDuration || 0);
+
+    // Indexer les Cues de recherche du fichier WebM (-c copy) pour lecture complète seekable et durée exacte
+    const finalVodLocalPath = resolveLocalUploadPath(finalVodUrl);
+    if (finalVodLocalPath && /\.webm$/i.test(finalVodLocalPath)) {
+      await remuxSeekableMedia(finalVodLocalPath);
+    }
 
     match.status = 'finished';
     match.broadcastMode = 'native';
@@ -1640,10 +1856,10 @@ const finishLiveMatchAndCreateHighlights = async (req, res, next) => {
       match.recordingDuration = recordingDuration;
     }
 
-    // Générer automatiquement les highlights (style Broadcast Esport DWT) prêts à publier + sync GridFS
+    // Générer automatiquement les highlights Pro (style Real Madrid / Esports YouTube) prêts à publier + sync GridFS
     await buildAndSaveAnalysis(match, { recordingDuration, highlightCount: 3 });
 
-    // Sauvegarder également le match complet dans MongoDB GridFS pour lecture directe permanente
+    // Sauvegarder la VOD en GridFS uniquement si compacte (<= 25 Mo), sinon chemin /uploads/ conservé
     await persistFullMatchVodToGridFS(match, finalVodUrl);
     notifyMatchParticipantsOnFinish(match).catch(() => {});
 
@@ -1679,5 +1895,6 @@ module.exports = {
   closeMatchMvpVote,
   startLiveMatchStream,
   appendLiveMatchChunk,
+  getLiveMatchFeed,
   finishLiveMatchAndCreateHighlights
 };

@@ -36,7 +36,9 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   const broadcast = useBroadcast();
   const { user: authUser } = useAuth() || {};
   const liveStreamVideoRef = React.useRef(null);
+  const mseVideoRef = React.useRef(null);
   const [liveReloadKey, setLiveReloadKey] = useState(0);
+  const [useMseLive, setUseMseLive] = useState(true);
   const [reactions, setReactions] = useState([]);
   const [cheerCount, setCheerCount] = useState(1280);
   const [hasCheered, setHasCheered] = useState(false);
@@ -57,7 +59,8 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   useEffect(() => {
     setMvpVotingData(match?.mvpVoting || { status: 'open', votes: [] });
     setFinalMvpName(match?.mvp || '');
-  }, [match?._id, match?.mvpVoting, match?.mvp]);
+    setUseMseLive(true);
+  }, [match?._id, match?.mvpVoting, match?.mvp, isOpen]);
 
   useEffect(() => {
     if (isOpen && match?._id) {
@@ -122,14 +125,128 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
     }
   }, [isLocalActiveStream, broadcast?.isBroadcasting, broadcast?.activeMatch?._id]);
 
+  // Lecture fluide MSE 60 FPS pour les spectateurs distants sur un live natif (via /api/matches/:id/live-feed)
+  const shouldStreamRemoteLiveMse = Boolean(
+    isOpen &&
+      match?._id &&
+      (match.status === 'live' || match.isLive) &&
+      !selectedHighlight &&
+      !isLocalActiveStream &&
+      (match.broadcastMode === 'native' || (match.streamUrl || '').includes('/uploads/live-match-')) &&
+      useMseLive &&
+      typeof MediaSource !== 'undefined'
+  );
+
+  useEffect(() => {
+    if (!shouldStreamRemoteLiveMse || !mseVideoRef.current) return undefined;
+
+    let cancelled = false;
+    let pollTimer = null;
+    let nextChunkIndex = 0;
+    let sourceBuffer = null;
+    let initAppended = false;
+    const appendQueue = [];
+    const mediaSource = new MediaSource();
+    const objectUrl = URL.createObjectURL(mediaSource);
+    const videoEl = mseVideoRef.current;
+    videoEl.src = objectUrl;
+
+    const decodeB64 = (b64) => {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    };
+
+    const pumpQueue = () => {
+      if (!sourceBuffer || sourceBuffer.updating || appendQueue.length === 0) return;
+      const nextBuf = appendQueue.shift();
+      try {
+        sourceBuffer.appendBuffer(nextBuf);
+      } catch {
+        setUseMseLive(false);
+      }
+    };
+
+    const fetchFeed = async () => {
+      if (cancelled) return;
+      try {
+        const res = await API.get(`/matches/${match._id}/live-feed?from=${nextChunkIndex}`);
+        const feed = res.data;
+        if (cancelled) return;
+
+        if (!feed?.isLive && !initAppended) {
+          setUseMseLive(false);
+          return;
+        }
+
+        if (!sourceBuffer && mediaSource.readyState === 'open') {
+          const candidates = [feed.mimeType, 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp8', 'video/webm'];
+          const codec = candidates.find((c) => c && MediaSource.isTypeSupported(c)) || '';
+          if (!codec) {
+            setUseMseLive(false);
+            return;
+          }
+          sourceBuffer = mediaSource.addSourceBuffer(codec);
+          sourceBuffer.mode = 'sequence';
+          sourceBuffer.addEventListener('updateend', () => {
+            pumpQueue();
+            if (videoEl.buffered.length > 0) {
+              const end = videoEl.buffered.end(videoEl.buffered.length - 1);
+              if (end - videoEl.currentTime > 4) {
+                videoEl.currentTime = Math.max(0, end - 0.5);
+              }
+            }
+          });
+        }
+
+        if (feed.initChunk && !initAppended) {
+          appendQueue.push(decodeB64(feed.initChunk));
+          initAppended = true;
+        }
+        if (Array.isArray(feed.chunks) && feed.chunks.length > 0) {
+          feed.chunks.forEach((c) => {
+            if (c.data) appendQueue.push(decodeB64(c.data));
+          });
+        }
+        if (typeof feed.nextIndex === 'number' && feed.nextIndex > nextChunkIndex) {
+          nextChunkIndex = feed.nextIndex;
+        }
+        pumpQueue();
+      } catch {
+        // Réessayer au prochain cycle
+      }
+    };
+
+    const onSourceOpen = () => {
+      fetchFeed();
+      pollTimer = setInterval(fetchFeed, 950);
+    };
+    mediaSource.addEventListener('sourceopen', onSourceOpen);
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+      try {
+        if (mediaSource.readyState === 'open') mediaSource.endOfStream();
+      } catch {}
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+    };
+  }, [shouldStreamRemoteLiveMse, match?._id]);
+
   // Écouter la fin du stream en direct pour charger immédiatement le replay + highlights créés
   useEffect(() => {
     if (!isOpen || !match?._id || typeof BroadcastChannel === 'undefined') return;
     const bc = new BroadcastChannel(`dwt_match_stream_${match._id}`);
     bc.onmessage = (event) => {
       if (event.data?.type === 'LIVE_STARTED') {
+        setUseMseLive(true);
         setLiveReloadKey((k) => k + 1);
       } else if (event.data?.type === 'LIVE_ENDED') {
+        setUseMseLive(false);
         API.get(`/matches/${match._id}/analysis`)
           .then((res) => {
             if (res.data?.analysis) setAnalysisData(res.data.analysis);
@@ -834,6 +951,45 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                   >
                     <Radio size={12} color="#ff4d4d" className="animate-pulse" />
                     <span>DIFFUSEUR NATIF DWT EN DIRECT</span>
+                  </div>
+                </div>
+              ) : shouldStreamRemoteLiveMse ? (
+                <div style={{ position: 'absolute', inset: 0, background: '#000' }}>
+                  <video
+                    ref={mseVideoRef}
+                    controls
+                    autoPlay
+                    muted
+                    playsInline
+                    onError={() => setUseMseLive(false)}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      background: '#04060a'
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: 'rgba(5, 8, 14, 0.85)',
+                      backdropFilter: 'blur(8px)',
+                      border: '1px solid #e60000',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '10px',
+                      fontWeight: '900',
+                      color: '#ff4d4d',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <Radio size={12} color="#ff4d4d" className="animate-pulse" />
+                    <span>LIVE 60FPS BASSE LATENCE DWT</span>
                   </div>
                 </div>
               ) : isNativeVideo ? (

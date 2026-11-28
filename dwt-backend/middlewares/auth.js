@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+const authUserCache = new Map();
+const AUTH_CACHE_TTL_MS = 30 * 1000;
+
 // Middleware pour protéger les routes privées
 const protect = async (req, res, next) => {
   let token;
@@ -13,7 +16,19 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET || 'dark_wolf_team_secret_key_2026');
 
-      req.user = await User.findById(decoded.id).select('-password');
+      const cached = authUserCache.get(String(decoded.id));
+      if (cached && cached.expiresAt > Date.now()) {
+        req.user = cached.user;
+      } else {
+        req.user = await User.findById(decoded.id).select('-password');
+        if (req.user) {
+          authUserCache.set(String(decoded.id), {
+            user: req.user,
+            expiresAt: Date.now() + AUTH_CACHE_TTL_MS
+          });
+        }
+      }
+
       if (!req.user) {
         return res.status(401).json({
           success: false,

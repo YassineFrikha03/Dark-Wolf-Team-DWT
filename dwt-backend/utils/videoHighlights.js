@@ -39,7 +39,7 @@ const parseTimestampToSeconds = (ts = '') => {
 };
 
 /**
- * Mesure la durée réelle exacte d'un fichier vidéo en secondes
+ * Mesure la durée réelle exacte d'un fichier vidéo en secondes via demux rapide (-c copy, sans décoder les pixels).
  */
 const getExactVideoDurationSeconds = (filePath) => {
   return new Promise((resolve) => {
@@ -47,29 +47,67 @@ const getExactVideoDurationSeconds = (filePath) => {
       return resolve(0);
     }
 
-    execFile(ffmpegPath, ['-i', filePath, '-f', 'null', '-'], { maxBuffer: 1024 * 1024 * 4, timeout: 20000 }, (err, stdout, stderr) => {
-      const output = `${stdout || ''}\n${stderr || ''}`;
+    execFile(
+      ffmpegPath,
+      ['-i', filePath, '-c', 'copy', '-f', 'null', '-'],
+      { maxBuffer: 1024 * 1024 * 8, timeout: 25000 },
+      (err, stdout, stderr) => {
+        const output = `${stdout || ''}\n${stderr || ''}`;
 
-      const timeMatches = [...output.matchAll(/time=(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/g)];
-      if (timeMatches.length > 0) {
-        const lastTs = timeMatches[timeMatches.length - 1][1];
-        const sec = parseTimestampToSeconds(lastTs);
-        if (sec > 0) return resolve(sec);
+        const timeMatches = [...output.matchAll(/time=(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/g)];
+        if (timeMatches.length > 0) {
+          const lastTs = timeMatches[timeMatches.length - 1][1];
+          const sec = parseTimestampToSeconds(lastTs);
+          if (sec > 0) return resolve(sec);
+        }
+
+        const durMatch = output.match(/Duration:\s*(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/);
+        if (durMatch) {
+          const sec = parseTimestampToSeconds(durMatch[1]);
+          if (sec > 0) return resolve(sec);
+        }
+
+        return resolve(0);
       }
-
-      const durMatch = output.match(/Duration:\s*(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/);
-      if (durMatch) {
-        const sec = parseTimestampToSeconds(durMatch[1]);
-        if (sec > 0) return resolve(sec);
-      }
-
-      return resolve(0);
-    });
+    );
   });
 };
 
 /**
- * Détecte les pics visuels (changements de scène / ralentis / buts / actions majeures) dans la vidéo enregistrée
+ * Réindexe rapidement un fichier WebM enregistré en direct (-c copy) pour activer les Cues/Seek et durée exacte.
+ */
+const remuxSeekableMedia = (inputPath) => {
+  return new Promise((resolve) => {
+    if (!inputPath || !fs.existsSync(inputPath) || !ffmpegPath) {
+      return resolve(false);
+    }
+    const ext = path.extname(inputPath) || '.webm';
+    const tempOut = `${inputPath}.seekfix${ext}`;
+
+    execFile(
+      ffmpegPath,
+      ['-y', '-i', inputPath, '-c', 'copy', tempOut],
+      { maxBuffer: 1024 * 1024 * 8, timeout: 30000 },
+      (err) => {
+        try {
+          if (!err && fs.existsSync(tempOut) && fs.statSync(tempOut).size > 0) {
+            fs.renameSync(tempOut, inputPath);
+            return resolve(true);
+          }
+          if (fs.existsSync(tempOut)) fs.unlinkSync(tempOut);
+        } catch {
+          try {
+            if (fs.existsSync(tempOut)) fs.unlinkSync(tempOut);
+          } catch {}
+        }
+        return resolve(false);
+      }
+    );
+  });
+};
+
+/**
+ * Détecte rapidement les pics visuels (changements de scène / buts / actions majeures) sur toute la durée de la vidéo.
  */
 const detectScenePeakTimestamps = (filePath) => {
   return new Promise((resolve) => {
@@ -79,12 +117,12 @@ const detectScenePeakTimestamps = (filePath) => {
 
     execFile(
       ffmpegPath,
-      ['-i', filePath, '-vf', 'fps=1,scale=320:-1,select=gt(scene\\,0.12),showinfo', '-f', 'null', '-'],
-      { maxBuffer: 1024 * 1024 * 6, timeout: 25000 },
+      ['-i', filePath, '-vf', 'fps=1,scale=240:-1,select=gt(scene\\,0.10),showinfo', '-an', '-f', 'null', '-'],
+      { maxBuffer: 1024 * 1024 * 8, timeout: 30000 },
       (err, stdout, stderr) => {
         const output = `${stdout || ''}\n${stderr || ''}`;
         const matches = [...output.matchAll(/pts_time:([0-9.]+)/g)].map((m) => parseFloat(m[1]));
-        const peaks = matches.filter((t) => Number.isFinite(t) && t > 0.5);
+        const peaks = matches.filter((t) => Number.isFinite(t) && t >= 0.5);
         resolve(peaks);
       }
     );
@@ -98,14 +136,15 @@ const sanitizeOverlayText = (text = '') => {
   return String(text)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9\s\-|()]/g, ' ')
+    .replace(/[^a-zA-Z0-9\s\-|():]/g, ' ')
+    .replace(/:/g, ' - ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 72);
+    .slice(0, 74);
 };
 
 /**
- * Découpe un extrait réel (.mp4) avec habillage broadcast Esport Dark Wolf Team
+ * Découpe un extrait MP4 720p30 CFR compact et fluide avec habillage Broadcast Esport / Sportif (type Real Madrid / Pro Esports)
  */
 const cutHighlightClip = (inputPath, startSeconds, durationSeconds, outputFileName, options = {}) => {
   return new Promise((resolve) => {
@@ -119,15 +158,24 @@ const cutHighlightClip = (inputPath, startSeconds, durationSeconds, outputFileNa
 
     const outputPath = path.join(UPLOADS_DIR, outputFileName);
     const safeStart = Math.max(0, Number(startSeconds) || 0).toFixed(2);
-    const safeDuration = Math.max(1, Number(durationSeconds) || 2).toFixed(2);
+    const safeDuration = Math.max(1, Number(durationSeconds) || 3).toFixed(2);
 
     const hasFont = fs.existsSync(WINDOWS_BOLD_FONT);
-    const cleanText = sanitizeOverlayText(options.overlayText || '');
+    const mainText = sanitizeOverlayText(options.overlayText || '');
+    const phaseText = sanitizeOverlayText(options.phaseLabel || '');
+
     const buildVf = (useOverlay) => {
-      if (!useOverlay || !hasFont || !cleanText) return [];
+      const scaleFilter = "scale='min(1280,iw)':-2,pad=ceil(iw/2)*2:ceil(ih/2)*2";
+      if (!useOverlay || !hasFont || !mainText) {
+        return ['-vf', scaleFilter];
+      }
       const fontEscaped = WINDOWS_BOLD_FONT.replace(':', '\\:');
-      const boxW = Math.min(760, Math.max(360, cleanText.length * 10 + 48));
-      const vf = `drawbox=x=20:y=18:w=${boxW}:h=36:color=black@0.75:t=fill,drawbox=x=20:y=18:w=6:h=36:color=#e60000@0.98:t=fill,drawtext=fontfile=${fontEscaped}:text=${cleanText.replace(/ /g, '\\ ')}:fontcolor=white:fontsize=15:x=36:y=28`;
+      const boxW = Math.min(820, Math.max(400, mainText.length * 10 + 56));
+      let vf = `${scaleFilter},drawbox=x=20:y=16:w=${boxW}:h=36:color=black@0.78:t=fill,drawbox=x=20:y=16:w=6:h=36:color=#e60000@0.98:t=fill,drawtext=fontfile=${fontEscaped}:text=${mainText.replace(/ /g, '\\ ')}:fontcolor=white:fontsize=15:x=36:y=26`;
+      if (phaseText) {
+        const phaseBoxW = Math.min(420, Math.max(180, phaseText.length * 10 + 36));
+        vf += `,drawbox=x=20:y=56:w=${phaseBoxW}:h=26:color=#e60000@0.88:t=fill,drawtext=fontfile=${fontEscaped}:text=${phaseText.replace(/ /g, '\\ ')}:fontcolor=white:fontsize=12:x=30:y=63`;
+      }
       return ['-vf', vf];
     };
 
@@ -141,19 +189,29 @@ const cutHighlightClip = (inputPath, startSeconds, durationSeconds, outputFileNa
         '-t',
         safeDuration,
         ...buildVf(withOverlay),
+        '-r',
+        '30',
+        '-vsync',
+        'cfr',
         '-c:v',
         'libx264',
         '-preset',
-        'ultrafast',
+        'veryfast',
         '-crf',
-        '24',
-        ...(withAudio ? ['-c:a', 'aac', '-b:a', '128k'] : ['-an']),
+        '23',
+        '-maxrate',
+        '2400k',
+        '-bufsize',
+        '4800k',
+        '-pix_fmt',
+        'yuv420p',
+        ...(withAudio ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'] : ['-an']),
         '-movflags',
         '+faststart',
         outputPath
       ];
 
-      execFile(ffmpegPath, args, { maxBuffer: 1024 * 1024 * 8 }, (err) => {
+      execFile(ffmpegPath, args, { maxBuffer: 1024 * 1024 * 12, timeout: 90000 }, (err) => {
         if (!err && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
           return resolve(`/uploads/${outputFileName}`);
         }
@@ -168,12 +226,12 @@ const cutHighlightClip = (inputPath, startSeconds, durationSeconds, outputFileNa
       });
     };
 
-    runCut(true, Boolean(cleanText));
+    runCut(true, Boolean(mainText));
   });
 };
 
 /**
- * Assemble plusieurs extraits découpés en une compilation Montage Highlights complète
+ * Assemble plusieurs séquences d'action en un véritable Montage Broadcast (style Real Madrid / Pro Esports)
  */
 const concatHighlightClips = (clipRelativeUrls = [], outputFileName) => {
   return new Promise((resolve) => {
@@ -195,21 +253,57 @@ const concatHighlightClips = (clipRelativeUrls = [], outputFileName) => {
       return resolve(clipRelativeUrls[0] || null);
     }
 
-    execFile(
-      ffmpegPath,
-      ['-y', '-f', 'concat', '-safe', '0', '-i', listFilePath, '-c', 'copy', '-movflags', '+faststart', outputPath],
-      { maxBuffer: 1024 * 1024 * 8 },
-      (err) => {
+    const runConcat = (reencodeFallback = false) => {
+      const args = reencodeFallback
+        ? [
+            '-y',
+            '-f',
+            'concat',
+            '-safe',
+            '0',
+            '-i',
+            listFilePath,
+            '-r',
+            '30',
+            '-vsync',
+            'cfr',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '23',
+            '-maxrate',
+            '2400k',
+            '-bufsize',
+            '4800k',
+            '-pix_fmt',
+            'yuv420p',
+            '-an',
+            '-movflags',
+            '+faststart',
+            outputPath
+          ]
+        : ['-y', '-f', 'concat', '-safe', '0', '-i', listFilePath, '-c', 'copy', '-movflags', '+faststart', outputPath];
+
+      execFile(ffmpegPath, args, { maxBuffer: 1024 * 1024 * 12, timeout: 120000 }, (err) => {
+        if (!err && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+          try {
+            if (fs.existsSync(listFilePath)) fs.unlinkSync(listFilePath);
+          } catch {}
+          return resolve(`/uploads/${outputFileName}`);
+        }
+        if (!reencodeFallback) {
+          return runConcat(true);
+        }
         try {
           if (fs.existsSync(listFilePath)) fs.unlinkSync(listFilePath);
         } catch {}
-
-        if (!err && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
-          return resolve(`/uploads/${outputFileName}`);
-        }
         return resolve(clipRelativeUrls[0] || null);
-      }
-    );
+      });
+    };
+
+    runConcat(false);
   });
 };
 
@@ -217,6 +311,7 @@ module.exports = {
   UPLOADS_DIR,
   resolveLocalUploadPath,
   getExactVideoDurationSeconds,
+  remuxSeekableMedia,
   detectScenePeakTimestamps,
   cutHighlightClip,
   concatHighlightClips

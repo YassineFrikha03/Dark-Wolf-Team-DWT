@@ -19,6 +19,7 @@ const {
   closeMatchMvpVote,
   startLiveMatchStream,
   appendLiveMatchChunk,
+  getLiveMatchFeed,
   finishLiveMatchAndCreateHighlights
 } = require('../controllers/matchController');
 const { protect, authorize, optionalAuth } = require('../middlewares/auth');
@@ -26,6 +27,7 @@ const { protect, authorize, optionalAuth } = require('../middlewares/auth');
 router.get('/', getMatches);
 router.get('/:id', getMatchById);
 router.get('/:id/analysis', getMatchAnalysis);
+router.get('/:id/live-feed', getLiveMatchFeed);
 
 // Diffusion live directe et enregistrement temps réel sans application externe
 router.post('/:id/live-start', protect, authorize('admin', 'moderator'), startLiveMatchStream);

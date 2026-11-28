@@ -5,11 +5,11 @@ const Match = require('../models/Match');
 const { resolveLocalUploadPath } = require('../utils/videoHighlights');
 const { saveFileToGridFS, deleteGridFSFile, streamGridFSFile } = require('../utils/gridfsStorage');
 
-const MAX_GRIDFS_FILE_BYTES = 200 * 1024 * 1024; // 200 Mo max par extrait en GridFS
+const MAX_GRIDFS_FILE_BYTES = 45 * 1024 * 1024; // 45 Mo max par highlight en GridFS (protège le quota Atlas)
 
 /**
  * Synchronise tous les highlights d'un match vers la collection MongoDB Highlight
- * et stocke leurs vidéos locales dans GridFS lorsqu'elles sont présentes sur le serveur.
+ * et stocke les nouveaux extraits compacts (.mp4) dans GridFS en supprimant les anciens clips remplacés.
  */
 const syncMatchHighlightsToCollection = async (match) => {
   if (!match || !match._id) return [];
@@ -17,7 +17,7 @@ const syncMatchHighlightsToCollection = async (match) => {
   const embeddedHighlights = Array.isArray(match.analysis?.highlights) ? match.analysis.highlights : [];
   const currentIds = embeddedHighlights.map((h) => h.highlightId).filter(Boolean);
 
-  // Nettoyer les highlights supprimés de la collection Highlight
+  // Nettoyer les highlights supprimés de la collection Highlight et leurs anciens médias GridFS
   const orphaned = await Highlight.find({
     match: match._id,
     highlightId: { $nin: currentIds }
@@ -48,43 +48,55 @@ const syncMatchHighlightsToCollection = async (match) => {
     const baseUrl = hashIdx !== -1 ? rawUrl.slice(0, hashIdx) : rawUrl;
 
     let finalVideoUrl = hl.videoUrl || '';
-    let sourceUploadUrl = hl.sourceUploadUrl || existingDoc?.sourceUploadUrl || '';
-    let gridfsFileId = hl.gridfsFileId || existingDoc?.gridfsFileId || '';
-    let storageType = hl.storageType || existingDoc?.storageType || 'external';
+    let sourceUploadUrl = hl.sourceUploadUrl || '';
+    let gridfsFileId = hl.gridfsFileId || '';
+    let storageType = hl.storageType || 'external';
     let mimeType = existingDoc?.mimeType || '';
     let fileSizeBytes = existingDoc?.fileSizeBytes || 0;
 
-    // Si la vidéo provient d'un fichier local /uploads/... et n'est pas encore en GridFS, l'enregistrer en base
     if (baseUrl.includes('/uploads/')) {
       sourceUploadUrl = baseUrl;
       const localPath = resolveLocalUploadPath(baseUrl);
+
       if (localPath && fs.existsSync(localPath)) {
         const stat = fs.statSync(localPath);
         fileSizeBytes = stat.size;
         storageType = 'local_upload';
 
-        if (!gridfsFileId && stat.size > 0 && stat.size <= MAX_GRIDFS_FILE_BYTES) {
-          try {
-            const stored = await saveFileToGridFS(localPath, path.basename(localPath), {
-              matchId: String(match._id),
-              highlightId: hl.highlightId,
-              game: match.game,
-              opponent: match.opponent
-            });
-            if (stored?.fileId) {
-              gridfsFileId = stored.fileId;
-              mimeType = stored.mimeType;
-              fileSizeBytes = stored.size;
-              storageType = 'gridfs';
-              finalVideoUrl = `/api/highlights/media/${stored.fileId}${stored.ext}${urlFragment}`;
-            }
-          } catch (err) {
-            console.error('Erreur stockage GridFS highlight :', err.message);
-          }
-        } else if (gridfsFileId) {
+        // Vérifier si ce nouveau fichier local est déjà en GridFS ; sinon supprimer l'ancien GridFS et uploader le nouveau
+        const isSameFileAlreadyInGridFS =
+          Boolean(existingDoc?.gridfsFileId) && existingDoc?.sourceUploadUrl === baseUrl;
+
+        if (isSameFileAlreadyInGridFS) {
+          gridfsFileId = existingDoc.gridfsFileId;
           storageType = 'gridfs';
           const ext = path.extname(localPath) || '.mp4';
           finalVideoUrl = `/api/highlights/media/${gridfsFileId}${ext}${urlFragment}`;
+        } else {
+          if (existingDoc?.gridfsFileId) {
+            await deleteGridFSFile(existingDoc.gridfsFileId);
+            gridfsFileId = '';
+          }
+
+          if (stat.size > 0 && stat.size <= MAX_GRIDFS_FILE_BYTES) {
+            try {
+              const stored = await saveFileToGridFS(localPath, path.basename(localPath), {
+                matchId: String(match._id),
+                highlightId: hl.highlightId,
+                game: match.game,
+                opponent: match.opponent
+              });
+              if (stored?.fileId) {
+                gridfsFileId = stored.fileId;
+                mimeType = stored.mimeType;
+                fileSizeBytes = stored.size;
+                storageType = 'gridfs';
+                finalVideoUrl = `/api/highlights/media/${stored.fileId}${stored.ext}${urlFragment}`;
+              }
+            } catch (err) {
+              console.error('Erreur stockage GridFS highlight :', err.message);
+            }
+          }
         }
       }
     } else if (baseUrl.includes('/api/highlights/media/')) {
@@ -92,7 +104,12 @@ const syncMatchHighlightsToCollection = async (match) => {
       if (!gridfsFileId) {
         gridfsFileId = baseUrl.split('/api/highlights/media/')[1]?.split('.')[0] || '';
       }
+      sourceUploadUrl = existingDoc?.sourceUploadUrl || sourceUploadUrl;
     } else if (baseUrl) {
+      if (existingDoc?.gridfsFileId) {
+        await deleteGridFSFile(existingDoc.gridfsFileId);
+      }
+      gridfsFileId = '';
       storageType = 'external';
     }
 
@@ -158,7 +175,7 @@ const syncMatchHighlightsToCollection = async (match) => {
     const upserted = await Highlight.findOneAndUpdate(
       { highlightId: hl.highlightId },
       { $set: payload },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     syncedDocs.push(upserted);
   }

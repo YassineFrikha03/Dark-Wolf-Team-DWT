@@ -30,10 +30,13 @@ router.post('/', (req, res) => {
     const filePath = `/uploads/${file.filename}`;
     const fullUrl = `${req.protocol}://${req.get('host')}${filePath}`;
 
-    // Copie de sécurité dans le dossier public/uploads du frontend pour rafraîchissement immédiat
+    // Copie de sécurité vers public/uploads uniquement pour les médias légers non vidéo (vite proxy sert déjà /uploads)
     try {
+      const skipPublicVideoCopy = (file.mimetype && file.mimetype.startsWith('video/'))
+        || /\.(mp4|webm|mov|mkv|avi|ogg|m4v)$/i.test(file.filename)
+        || (file.size || 0) >= 10 * 1024 * 1024;
       const frontendPublicUploads = path.join(__dirname, '../../dwt-frontend/public/uploads');
-      if (fs.existsSync(frontendPublicUploads)) {
+      if (!skipPublicVideoCopy && fs.existsSync(frontendPublicUploads)) {
         fs.copyFileSync(file.path, path.join(frontendPublicUploads, file.filename));
       }
       if (/\.(glb|gltf|bin)$/i.test(file.filename)) {

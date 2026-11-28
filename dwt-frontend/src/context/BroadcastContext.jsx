@@ -89,14 +89,19 @@ export const BroadcastProvider = ({ children }) => {
           displaySurface: 'monitor',
           cursor: 'always',
           frameRate: { ideal: 60, max: 60 },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
+          width: { ideal: 1280, max: 1920 },
+          height: { ideal: 720, max: 1080 }
         },
         audio: {
           echoCancellation: true,
           noiseSuppression: true
         }
       });
+
+      const primaryVideoTrack = displayStream.getVideoTracks()[0];
+      if (primaryVideoTrack && 'contentHint' in primaryVideoTrack) {
+        primaryVideoTrack.contentHint = 'motion';
+      }
 
       let combinedStream = displayStream;
       if (useMic) {
@@ -260,22 +265,32 @@ export const BroadcastProvider = ({ children }) => {
       pendingChunkUploadsRef.current = [];
       setElapsedTime(0);
 
-      const liveStartRes = await API.post(`/matches/${targetMatch._id}/live-start`);
+      const candidateMimes = [
+        'video/webm;codecs=h264,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp8',
+        'video/webm;codecs=vp9,opus',
+        'video/webm'
+      ];
+      const chosenMimeType = candidateMimes.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+
+      const liveStartRes = await API.post(`/matches/${targetMatch._id}/live-start`, {
+        mimeType: chosenMimeType
+      });
       if (liveStartRes.data?.match) {
         syncActiveMatch(liveStartRes.data.match);
       }
 
-      const options = { mimeType: 'video/webm;codecs=vp9,opus' };
-      if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-        options.mimeType = 'video/webm';
-      }
-
-      const recorder = new MediaRecorder(activeStream, options);
+      const recorder = new MediaRecorder(activeStream, {
+        mimeType: chosenMimeType,
+        videoBitsPerSecond: 3500000,
+        audioBitsPerSecond: 128000
+      });
       mediaRecorderRef.current = recorder;
 
       const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`dwt_match_stream_${targetMatch._id}`) : null;
       if (bc) {
-        bc.postMessage({ type: 'LIVE_STARTED', matchId: targetMatch._id });
+        bc.postMessage({ type: 'LIVE_STARTED', matchId: targetMatch._id, mimeType: chosenMimeType });
       }
 
       recorder.ondataavailable = (event) => {
@@ -285,7 +300,10 @@ export const BroadcastProvider = ({ children }) => {
           const chunkFd = new FormData();
           chunkFd.append('chunk', event.data, 'chunk.webm');
           const reqPromise = API.post(`/matches/${targetMatch._id}/live-chunk`, chunkFd, {
-            headers: { 'Content-Type': 'multipart/form-data' }
+            headers: {
+              'Content-Type': 'multipart/form-data',
+              'X-Stream-MimeType': chosenMimeType
+            }
           })
             .then(() => {
               chunksStreamedBytesRef.current += event.data.size;
@@ -294,16 +312,10 @@ export const BroadcastProvider = ({ children }) => {
               chunkErrorsRef.current += 1;
             });
           pendingChunkUploadsRef.current.push(reqPromise);
-
-          if (bc) {
-            event.data.arrayBuffer().then((buf) => {
-              bc.postMessage({ type: 'LIVE_CHUNK', buffer: buf });
-            }).catch(() => {});
-          }
         }
       };
 
-      recorder.start(2000);
+      recorder.start(1000);
       syncIsBroadcasting(true);
       notifyStatus('Match publié EN DIRECT et enregistrement démarré ! Vous pouvez visiter le site sans couper le stream.', 'success');
       window.dispatchEvent(new Event('dwt_matches_updated'));
