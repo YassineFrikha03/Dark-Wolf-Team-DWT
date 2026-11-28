@@ -50,7 +50,7 @@ import { WolfLogo } from '../components/WolfLogo';
 import { CyberToast } from '../components/CyberToast';
 import LiveMatchModal from '../components/LiveMatchModal';
 import API from '../services/api';
-import { getGameStatLabels } from '../utils/gameStatsLabels';
+import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 
 const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab = 'Mon Profil' }) => {
@@ -1180,7 +1180,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     {myPlayedFinishedMatches.map((m) => {
                       const myStat = getMyStatInMatch(m);
-                      const isWin = (m.scoreDWT ?? 0) >= (m.scoreOpponent ?? 0);
+                      const mScoring = getGameScoringConfig(m.game);
+                      const isWin = (m.scoreDWT ?? 0) > (m.scoreOpponent ?? 0);
+                      const isDraw = (m.scoreDWT ?? 0) === (m.scoreOpponent ?? 0);
                       return (
                         <div
                           key={m._id}
@@ -1199,20 +1201,37 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           <div style={{ flex: 1, minWidth: '240px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <span style={{ fontSize: '14px', fontWeight: '800', color: '#fff' }}>
-                                {m.game} : DWT {m.scoreDWT ?? 0} - {m.scoreOpponent ?? 0} {m.opponent}
+                                {mScoring.hasScore
+                                  ? `${m.game} : DWT ${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0} ${m.opponent}`
+                                  : `${m.game} : DWT vs ${m.opponent}`}
                               </span>
-                              <span
-                                style={{
-                                  fontSize: '10px',
-                                  fontWeight: '800',
-                                  padding: '2px 8px',
-                                  borderRadius: '4px',
-                                  background: isWin ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.16)',
-                                  color: isWin ? '#4ade80' : '#f87171'
-                                }}
-                              >
-                                {isWin ? 'VICTOIRE' : 'DÉFAITE'}
-                              </span>
+                              {mScoring.hasScore ? (
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: '800',
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    background: isDraw ? 'rgba(56, 189, 248, 0.16)' : isWin ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                                    color: isDraw ? '#38bdf8' : isWin ? '#4ade80' : '#f87171'
+                                  }}
+                                >
+                                  {isDraw ? 'MATCH NUL' : isWin ? 'VICTOIRE' : 'DÉFAITE'}
+                                </span>
+                              ) : (
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: '800',
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    background: 'rgba(56, 189, 248, 0.16)',
+                                    color: '#38bdf8'
+                                  }}
+                                >
+                                  BATTLE ROYALE • TERMINÉ
+                                </span>
+                              )}
                               {myStat?.mvpBadge && (
                                 <span style={{ fontSize: '10px', fontWeight: '900', padding: '2px 7px', borderRadius: '4px', background: '#e60000', color: '#fff' }}>
                                   MVP ÉLU
@@ -1425,11 +1444,21 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                     {upcomingMatchesList.map((m) => {
+                      const mScoring = getGameScoringConfig(m.game);
+                      const mCandidates = (Array.isArray(m.confirmedPlayers) && m.confirmedPlayers.length > 0)
+                        ? m.confirmedPlayers.map((name) => {
+                            const matchDb = rosterPlayers.find((p) => (p.gamertag || '').toLowerCase() === name.toLowerCase());
+                            return matchDb || { _id: name, gamertag: name, role: 'Titulaire' };
+                          })
+                        : (rosterPlayers.filter((p) => (p.game || '').toLowerCase() === (m.game || '').toLowerCase()).length
+                            ? rosterPlayers.filter((p) => (p.game || '').toLowerCase() === (m.game || '').toLowerCase())
+                            : rosterPlayers);
+                      const defaultMvpPick = mCandidates[0]?.gamertag || 'Titulaire DWT';
                       const input = predictionInputs[m._id] || {
                         predictedWinner: 'DWT',
-                        scoreDWT: 2,
-                        scoreOpponent: 1,
-                        predictedMVP: 'ShadowFang'
+                        scoreDWT: mScoring.hasScore ? 2 : 0,
+                        scoreOpponent: mScoring.hasScore ? 1 : 0,
+                        predictedMVP: defaultMvpPick
                       };
                       const isSubmitting = submittingPred[m._id];
                       const existingUserPred = myPredictions.find((p) => p.match?._id === m._id || p.match === m._id);
@@ -1504,28 +1533,34 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
                           {/* Score & MVP inputs */}
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', background: 'rgba(0,0,0,0.3)', padding: '12px', borderRadius: '8px', marginBottom: '12px' }}>
-                            <div>
-                              <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '700' }}>Score Prédit</label>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="5"
-                                  value={input.scoreDWT}
-                                  onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
-                                  style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
-                                />
-                                <span style={{ color: '#64748b' }}>-</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="5"
-                                  value={input.scoreOpponent}
-                                  onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
-                                  style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
-                                />
+                            {mScoring.hasScore ? (
+                              <div>
+                                <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '700' }}>Score Prédit</label>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="10"
+                                    value={input.scoreDWT}
+                                    onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
+                                    style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
+                                  />
+                                  <span style={{ color: '#64748b' }}>-</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="10"
+                                    value={input.scoreOpponent}
+                                    onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
+                                    style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
+                                Mode Battle Royale ({m.game}) • Sans score d'équipe
+                              </div>
+                            )}
 
                             <div>
                               <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '700' }}>MVP Prédit (+30 pts)</label>
@@ -1534,7 +1569,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedMVP: e.target.value } }))}
                                 style={{ width: '100%', padding: '6px 10px', background: '#151a26', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '6px', color: '#fff', fontSize: '12px' }}
                               >
-                                {(rosterPlayers.filter((p) => p.game === m.game).length ? rosterPlayers.filter((p) => p.game === m.game) : rosterPlayers).map((p) => (
+                                {mCandidates.map((p) => (
                                   <option key={p._id || p.gamertag} value={p.gamertag}>
                                     {p.gamertag} ({p.role || p.game})
                                   </option>
@@ -1970,7 +2005,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
                               <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
                                 Tournoi : <strong style={{ color: '#cbd5e1' }}>{m.tournamentName || 'DWT Championship'}</strong> • Date : {new Date(m.matchDate).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                                {isFinished && ` • Score Final : ${m.scoreDWT} - ${m.scoreOpponent}`}
+                                {isFinished && getGameScoringConfig(m.game).hasScore && ` • Score Final : ${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0}`}
+                                {isFinished && !getGameScoringConfig(m.game).hasScore && ' • Partie terminée (Sans Score)'}
                               </div>
 
                               {isFinished && myStatInMatch && (() => {

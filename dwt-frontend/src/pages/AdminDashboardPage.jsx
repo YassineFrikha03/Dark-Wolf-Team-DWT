@@ -71,6 +71,7 @@ import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSecti
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
+import { getGameScoringConfig } from '../utils/gameStatsLabels';
 import { useAuth } from '../context/AuthContext';
 import { useBroadcast } from '../context/BroadcastContext';
 
@@ -416,6 +417,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
   const [showMatchModal, setShowMatchModal] = useState(false);
   const [editingMatch, setEditingMatch] = useState(null);
+  const [customPlayerTag, setCustomPlayerTag] = useState('');
   const [matchFormData, setMatchFormData] = useState({
     tournamentName: 'DWT Championship 2026',
     game: 'CS2',
@@ -426,7 +428,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     broadcastMode: 'native',
     streamUrl: '',
     scoreDWT: 0,
-    scoreOpponent: 0
+    scoreOpponent: 0,
+    confirmedPlayers: []
   });
 
   // Modals Jeux & Affiches
@@ -1693,6 +1696,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
   const handleOpenCreateMatch = () => {
     setEditingMatch(null);
+    setCustomPlayerTag('');
     setMatchFormData({
       tournamentName: 'DWT Championship 2026',
       game: 'Valorant',
@@ -1703,13 +1707,15 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       broadcastMode: 'native',
       streamUrl: '',
       scoreDWT: 0,
-      scoreOpponent: 0
+      scoreOpponent: 0,
+      confirmedPlayers: []
     });
     setShowMatchModal(true);
   };
 
   const handleOpenBroadcastMatch = (match) => {
     setEditingMatch(match);
+    setCustomPlayerTag('');
     const inferredMode =
       match.broadcastMode ||
       ((match.streamUrl || '').includes('/uploads/') || !match.streamUrl ? 'native' : 'external');
@@ -1723,7 +1729,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       broadcastMode: inferredMode,
       streamUrl: inferredMode === 'native' ? (match.streamUrl || '') : (match.streamUrl || 'https://www.twitch.tv/darkw0lfteam'),
       scoreDWT: match.scoreDWT ?? 0,
-      scoreOpponent: match.scoreOpponent ?? 0
+      scoreOpponent: match.scoreOpponent ?? 0,
+      confirmedPlayers: Array.isArray(match.confirmedPlayers) ? [...match.confirmedPlayers] : []
     });
     setShowMatchModal(true);
   };
@@ -1731,14 +1738,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const handleSaveMatch = async (e) => {
     e.preventDefault();
     try {
+      const formScoring = getGameScoringConfig(matchFormData.game);
       const payload = {
         ...matchFormData,
         streamUrl:
           matchFormData.broadcastMode === 'native' && (!matchFormData.streamUrl || matchFormData.streamUrl.includes('twitch.tv'))
             ? ''
             : matchFormData.streamUrl,
-        scoreDWT: Number(matchFormData.scoreDWT || 0),
-        scoreOpponent: Number(matchFormData.scoreOpponent || 0)
+        scoreDWT: formScoring.hasScore ? Number(matchFormData.scoreDWT || 0) : 0,
+        scoreOpponent: formScoring.hasScore ? Number(matchFormData.scoreOpponent || 0) : 0,
+        confirmedPlayers: Array.isArray(matchFormData.confirmedPlayers) ? matchFormData.confirmedPlayers : []
       };
 
       let savedMatch = null;
@@ -6065,57 +6074,72 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                               <span> Flux stream : {m.streamUrl}</span>
                             </div>
                           )}
+
+                          {Array.isArray(m.confirmedPlayers) && m.confirmedPlayers.length > 0 && (
+                            <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
+                              Joueurs : <strong style={{ color: '#4ade80' }}>{m.confirmedPlayers.join(', ')}</strong>
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      {/* Score Controls */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '0 12px' }}>
-                        <div style={{ textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                          <div style={{ fontSize: '10px', color: '#64748b' }}>SCORE DWT - ADV</div>
-                          <div style={{ fontFamily: '"Orbitron", monospace', fontSize: '16px', fontWeight: '900', color: '#fff' }}>
-                            {m.scoreDWT || 0} : {m.scoreOpponent || 0}
+                      {/* Score Controls (uniquement pour les jeux à score) */}
+                      {getGameScoringConfig(m.game).hasScore ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '0 12px' }}>
+                          <div style={{ textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                            <div style={{ fontSize: '10px', color: '#64748b' }}>SCORE ({getGameScoringConfig(m.game).scoreUnit.toUpperCase()})</div>
+                            <div style={{ fontFamily: '"Orbitron", monospace', fontSize: '16px', fontWeight: '900', color: '#fff' }}>
+                              {m.scoreDWT || 0} : {m.scoreOpponent || 0}
+                            </div>
+                          </div>
+
+                          {/* Quick +/- score buttons */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <button
+                              type="button"
+                              title="+1 Dark Wolf"
+                              onClick={() => handleQuickScoreMatch(m, 1, 0)}
+                              style={{ background: '#1a2336', border: 'none', color: '#22c55e', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                            >
+                              + DWT
+                            </button>
+                            <button
+                              type="button"
+                              title="-1 Dark Wolf"
+                              onClick={() => handleQuickScoreMatch(m, -1, 0)}
+                              style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                            >
+                              - DWT
+                            </button>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <button
+                              type="button"
+                              title="+1 Adversaire"
+                              onClick={() => handleQuickScoreMatch(m, 0, 1)}
+                              style={{ background: '#1a2336', border: 'none', color: '#eab308', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                            >
+                              + ADV
+                            </button>
+                            <button
+                              type="button"
+                              title="-1 Adversaire"
+                              onClick={() => handleQuickScoreMatch(m, 0, -1)}
+                              style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                            >
+                              - ADV
+                            </button>
                           </div>
                         </div>
-
-                        {/* Quick +/- score buttons */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <button
-                            type="button"
-                            title="+1 Dark Wolf"
-                            onClick={() => handleQuickScoreMatch(m, 1, 0)}
-                            style={{ background: '#1a2336', border: 'none', color: '#22c55e', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                          >
-                            + DWT
-                          </button>
-                          <button
-                            type="button"
-                            title="-1 Dark Wolf"
-                            onClick={() => handleQuickScoreMatch(m, -1, 0)}
-                            style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                          >
-                            - DWT
-                          </button>
+                      ) : (
+                        <div style={{ margin: '0 12px', textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.2)' }}>
+                          <div style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>SANS SCORE (BR)</div>
+                          <div style={{ fontSize: '11px', color: '#cbd5e1', fontWeight: '700' }}>
+                            Fights & Survie
+                          </div>
                         </div>
-
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <button
-                            type="button"
-                            title="+1 Adversaire"
-                            onClick={() => handleQuickScoreMatch(m, 0, 1)}
-                            style={{ background: '#1a2336', border: 'none', color: '#eab308', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                          >
-                            + ADV
-                          </button>
-                          <button
-                            type="button"
-                            title="-1 Adversaire"
-                            onClick={() => handleQuickScoreMatch(m, 0, -1)}
-                            style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                          >
-                            - ADV
-                          </button>
-                        </div>
-                      </div>
+                      )}
 
                       {/* Action buttons */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -8803,26 +8827,142 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 )}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                <div className="dash-form-group">
-                  <label className="dash-form-label">Score Dark Wolf Team</label>
-                  <input 
-                    type="number" 
-                    min="0"
-                    className="dash-form-input" 
-                    value={matchFormData.scoreDWT}
-                    onChange={(e) => setMatchFormData({ ...matchFormData, scoreDWT: e.target.value })}
-                  />
+              {getGameScoringConfig(matchFormData.game).hasScore ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                  <div className="dash-form-group">
+                    <label className="dash-form-label">Score Dark Wolf Team ({getGameScoringConfig(matchFormData.game).scoreUnit})</label>
+                    <input 
+                      type="number" 
+                      min="0"
+                      className="dash-form-input" 
+                      value={matchFormData.scoreDWT}
+                      onChange={(e) => setMatchFormData({ ...matchFormData, scoreDWT: e.target.value })}
+                    />
+                  </div>
+                  <div className="dash-form-group">
+                    <label className="dash-form-label">Score Équipe Adverse ({getGameScoringConfig(matchFormData.game).scoreUnit})</label>
+                    <input 
+                      type="number" 
+                      min="0"
+                      className="dash-form-input" 
+                      value={matchFormData.scoreOpponent}
+                      onChange={(e) => setMatchFormData({ ...matchFormData, scoreOpponent: e.target.value })}
+                    />
+                  </div>
                 </div>
-                <div className="dash-form-group">
-                  <label className="dash-form-label">Score Équipe Adverse</label>
-                  <input 
-                    type="number" 
-                    min="0"
-                    className="dash-form-input" 
-                    value={matchFormData.scoreOpponent}
-                    onChange={(e) => setMatchFormData({ ...matchFormData, scoreOpponent: e.target.value })}
+              ) : (
+                <div style={{ marginBottom: '14px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)', fontSize: '12px', color: '#38bdf8' }}>
+                  <strong>{matchFormData.game}</strong> appartient aux jeux Battle Royale / Survie : aucun score DWT - Adversaire n'est affiché, le suivi repose sur les fights, éliminations et les joueurs alignés.
+                </div>
+              )}
+
+              {/* Sélection exacte des joueurs dans la partie */}
+              <div className="dash-form-group">
+                <label className="dash-form-label">Joueurs alignés dans la partie ({(matchFormData.confirmedPlayers || []).length})</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                  {(() => {
+                    const gameLower = (matchFormData.game || '').trim().toLowerCase();
+                    const gameMatches = playersList.filter((p) => (p.game || '').trim().toLowerCase() === gameLower || (gameLower.includes('fc') && /fc|fifa/i.test(p.game || '')));
+                    const candidatePool = gameMatches.length > 0 ? gameMatches : playersList;
+                    return candidatePool.map((p) => {
+                      const tag = p.gamertag || p.pseudo || p.name;
+                      if (!tag) return null;
+                      const selected = (matchFormData.confirmedPlayers || []).includes(tag);
+                      return (
+                        <button
+                          key={p._id || tag}
+                          type="button"
+                          onClick={() => {
+                            setMatchFormData((prev) => {
+                              const cur = Array.isArray(prev.confirmedPlayers) ? prev.confirmedPlayers : [];
+                              const next = cur.includes(tag) ? cur.filter((n) => n !== tag) : [...cur, tag];
+                              return { ...prev, confirmedPlayers: next };
+                            });
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: '700',
+                            cursor: 'pointer',
+                            background: selected ? 'rgba(34,197,94,0.2)' : '#0d121f',
+                            border: selected ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)',
+                            color: selected ? '#4ade80' : '#cbd5e1'
+                          }}
+                        >
+                          {selected ? <Check size={11} /> : '+'}
+                          <span>{tag} ({p.game})</span>
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+
+                {/* Joueurs ajoutés manuellement ou déjà présents dans le match */}
+                {(matchFormData.confirmedPlayers || []).length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                    {matchFormData.confirmedPlayers.map((tag) => (
+                      <span
+                        key={tag}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                          background: 'rgba(230,0,0,0.18)',
+                          border: '1px solid rgba(230,0,0,0.45)',
+                          color: '#fff',
+                          fontSize: '11px',
+                          fontWeight: '700'
+                        }}
+                      >
+                        {tag}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchFormData((prev) => ({
+                              ...prev,
+                              confirmedPlayers: (prev.confirmedPlayers || []).filter((n) => n !== tag)
+                            }))
+                          }
+                          style={{ background: 'none', border: 'none', color: '#ff4d4d', cursor: 'pointer', padding: 0, fontWeight: '900' }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    className="dash-form-input"
+                    value={customPlayerTag}
+                    onChange={(e) => setCustomPlayerTag(e.target.value)}
+                    placeholder="Ajouter un pseudo de joueur pour ce match..."
+                    style={{ flex: 1 }}
                   />
+                  <button
+                    type="button"
+                    className="btn-dash-approve"
+                    onClick={() => {
+                      const clean = customPlayerTag.trim();
+                      if (!clean) return;
+                      setMatchFormData((prev) => {
+                        const cur = Array.isArray(prev.confirmedPlayers) ? prev.confirmedPlayers : [];
+                        if (cur.includes(clean)) return prev;
+                        return { ...prev, confirmedPlayers: [...cur, clean] };
+                      });
+                      setCustomPlayerTag('');
+                    }}
+                  >
+                    + Joueur
+                  </button>
                 </div>
               </div>
 

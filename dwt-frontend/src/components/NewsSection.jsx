@@ -3,6 +3,7 @@ import { getImageUrl } from '../utils/imageUrl';
 import NewsDetailModal from './NewsDetailModal';
 import LiveMatchModal from './LiveMatchModal';
 import { BookOpen } from 'lucide-react';
+import { getGameScoringConfig } from '../utils/gameStatsLabels';
 
 const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
   const mstripRef = useRef(null);
@@ -250,7 +251,11 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
                       </div>
                       <div className="mtn">Dark Wolf</div>
                     </div>
-                    <div className="mvs">{isLive ? `${m.scoreDWT ?? 1} - ${m.scoreOpponent ?? 0}` : 'VS'}</div>
+                    <div className="mvs">
+                      {(isLive || m.status === 'finished') && getGameScoringConfig(m.game).hasScore
+                        ? `${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0}`
+                        : 'VS'}
+                    </div>
                     <div className="mteam">
                       <div className="mlogo" style={{ background: 'var(--gray2)' }}>
                         {oppCode}

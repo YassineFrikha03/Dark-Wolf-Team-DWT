@@ -30,7 +30,7 @@ import { SOCIAL_LINKS } from '../config/socialLinks';
 import { parseMediaFragmentBounds } from './VideoPlayerModal';
 import { useBroadcast } from '../context/BroadcastContext';
 import { useAuth } from '../context/AuthContext';
-import { getGameStatLabels } from '../utils/gameStatsLabels';
+import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayerGamertag = '' }) => {
   const broadcast = useBroadcast();
@@ -264,8 +264,9 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   const isFinished = match.status === 'finished';
   const oppName = match.opponent || match.t2 || 'Adversaire';
   const oppCode = oppName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
-  const dwtScore = match.scoreDWT ?? (isLive ? 1 : isFinished ? 2 : 0);
-  const oppScore = match.scoreOpponent ?? (isLive ? 0 : isFinished ? 1 : 0);
+  const gameConfig = getGameScoringConfig(match.game);
+  const dwtScore = gameConfig.hasScore ? (match.scoreDWT ?? 0) : 0;
+  const oppScore = gameConfig.hasScore ? (match.scoreOpponent ?? 0) : 0;
 
   const triggerReaction = (label) => {
     const newId = Date.now() + Math.random();
@@ -598,9 +599,11 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                 </button>
               )}
               {isLive && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#cbd5e1', fontSize: '12px', fontFamily: '"Orbitron", monospace' }}>
-                  <Eye size={14} color="#ff4d4d" />
-                  <span>2,480 Spectateurs</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#cbd5e1', fontSize: '11px', fontFamily: '"Orbitron", monospace' }}>
+                  <Radio size={14} color="#ff4d4d" />
+                  <span>
+                    {match.broadcastMode === 'native' ? 'Diffuseur Natif DWT' : 'Flux Externe'} • {candidateNames.length || 0} Joueur{(candidateNames.length || 0) > 1 ? 's' : ''}
+                  </span>
                 </div>
               )}
             </div>
@@ -641,28 +644,50 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                   DARK WOLF TEAM
                 </div>
                 <div style={{ fontSize: '11px', color: '#22c55e', fontWeight: '800', letterSpacing: '0.05em' }}>
-                  ROSTER PRINCIPAL
+                  {candidateNames.length > 0 ? candidateNames.join(' • ') : 'ROSTER PRINCIPAL'}
                 </div>
               </div>
             </div>
 
-            {/* Central Score */}
-            <div style={{ textAlign: 'center', minWidth: '150px' }}>
-              <div
-                style={{
-                  fontFamily: '"Orbitron", monospace',
-                  fontSize: '32px',
-                  fontWeight: '900',
-                  color: isLive ? '#ff4444' : '#fff',
-                  textShadow: isLive ? '0 0 20px rgba(230,0,0,0.6)' : 'none',
-                  letterSpacing: '0.1em',
-                }}
-              >
-                {dwtScore} : {oppScore}
-              </div>
-              <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: '2px' }}>
-                {isLive ? 'Manche en direct' : isFinished ? 'Score Final' : formattedDate}
-              </div>
+            {/* Central Score (ou mode Sans Score pour Battle Royale) */}
+            <div style={{ textAlign: 'center', minWidth: '170px' }}>
+              {gameConfig.hasScore ? (
+                <>
+                  <div
+                    style={{
+                      fontFamily: '"Orbitron", monospace',
+                      fontSize: '32px',
+                      fontWeight: '900',
+                      color: isLive ? '#ff4444' : '#fff',
+                      textShadow: isLive ? '0 0 20px rgba(230,0,0,0.6)' : 'none',
+                      letterSpacing: '0.1em',
+                    }}
+                  >
+                    {dwtScore} : {oppScore}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: '2px' }}>
+                    {isLive ? gameConfig.liveScoreSubtext : isFinished ? gameConfig.finishedScoreSubtext : formattedDate}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      fontFamily: '"Orbitron", monospace',
+                      fontSize: '26px',
+                      fontWeight: '900',
+                      color: isLive ? '#ff4444' : '#fff',
+                      textShadow: isLive ? '0 0 18px rgba(230,0,0,0.5)' : 'none',
+                      letterSpacing: '0.14em',
+                    }}
+                  >
+                    VS
+                  </div>
+                  <div style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.08em', marginTop: '3px' }}>
+                    {isLive ? gameConfig.liveScoreSubtext : isFinished ? gameConfig.finishedScoreSubtext : formattedDate}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Opponent */}
@@ -756,10 +781,39 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                     {isFinished ? 'Terminé' : isLive ? 'En direct' : 'À venir'}
                   </span>
                 </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Diffusion :</span>
+                  <span style={{ color: '#cbd5e1', fontWeight: '700' }}>
+                    {match.broadcastMode === 'native' ? 'Diffuseur Natif DWT' : 'Flux Externe'}
+                  </span>
+                </div>
+                {candidateNames.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                    <span style={{ color: '#64748b', fontSize: '11px' }}>Joueurs dans la partie ({candidateNames.length}) :</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      {candidateNames.map((name) => (
+                        <span
+                          key={name}
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: '700',
+                            background: 'rgba(230, 0, 0, 0.14)',
+                            border: '1px solid rgba(230, 0, 0, 0.35)',
+                            color: '#fff',
+                            padding: '2px 7px',
+                            borderRadius: '4px'
+                          }}
+                        >
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Bloc Décomposition par Carte / Manche */}
+            {/* Bloc Décomposition par Carte / Manche / Phase */}
             <div
               style={{
                 background: '#0b101c',
@@ -771,13 +825,13 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '8px' }}>
                 <Crosshair size={16} color="#e60000" />
                 <span style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '13px', fontWeight: '800', color: '#fff', letterSpacing: '0.05em' }}>
-                  CARTES & SCORES
+                  {gameConfig.roundsTitle}
                 </span>
               </div>
 
               {roundsOrMaps.length === 0 ? (
                 <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center', padding: '12px 0' }}>
-                  Scores par carte en cours d'enregistrement
+                  {gameConfig.roundsEmptyText}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -806,28 +860,43 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreDWT > rm.scoreOpponent ? '#22c55e' : '#ff4d4d' }}>
-                          {rm.scoreDWT}
-                        </span>
-                        <span style={{ color: '#64748b', fontSize: '12px' }}>-</span>
-                        <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreOpponent > rm.scoreDWT ? '#ff4d4d' : '#94a3b8' }}>
-                          {rm.scoreOpponent}
-                        </span>
+                      {gameConfig.hasScore ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreDWT >= rm.scoreOpponent ? '#22c55e' : '#ff4d4d' }}>
+                            {rm.scoreDWT}
+                          </span>
+                          <span style={{ color: '#64748b', fontSize: '12px' }}>-</span>
+                          <span style={{ fontSize: '13px', fontFamily: '"Orbitron", monospace', fontWeight: '900', color: rm.scoreOpponent > rm.scoreDWT ? '#ff4d4d' : '#94a3b8' }}>
+                            {rm.scoreOpponent}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '9px',
+                              fontWeight: '800',
+                              padding: '2px 6px',
+                              borderRadius: '4px',
+                              background: rm.winner === 'DWT' ? 'rgba(34, 197, 94, 0.2)' : rm.winner === 'Match Nul' || rm.winner === 'Égalité' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+                              color: rm.winner === 'DWT' ? '#22c55e' : rm.winner === 'Match Nul' || rm.winner === 'Égalité' ? '#38bdf8' : '#f87171',
+                              marginLeft: '4px'
+                            }}
+                          >
+                            {rm.winner === 'DWT' ? 'DWT' : rm.winner === 'Match Nul' || rm.winner === 'Égalité' ? 'NUL' : oppCode}
+                          </span>
+                        </div>
+                      ) : (
                         <span
                           style={{
-                            fontSize: '9px',
+                            fontSize: '10px',
                             fontWeight: '800',
-                            padding: '2px 6px',
+                            padding: '3px 8px',
                             borderRadius: '4px',
-                            background: rm.winner === 'DWT' ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)',
-                            color: rm.winner === 'DWT' ? '#22c55e' : '#f87171',
-                            marginLeft: '4px'
+                            background: 'rgba(56, 189, 248, 0.14)',
+                            color: '#38bdf8'
                           }}
                         >
-                          {rm.winner === 'DWT' ? 'DWT' : oppCode}
+                          {rm.winner || 'Phase Combat'}
                         </span>
-                      </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1181,7 +1250,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                     )}
                   </div>
                   <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '800' }}>
-                    {personalPlayerStat.agentOrChampion || 'Titulaire DWT'} • Score Match : {dwtScore} - {oppScore}
+                    {personalPlayerStat.agentOrChampion || 'Titulaire DWT'}{gameConfig.hasScore ? ` • Score Match : ${dwtScore} - ${oppScore}` : ` • ${match.game}`}
                   </span>
                 </div>
 
@@ -1596,19 +1665,21 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                 {/* Grille stats MVP */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', textAlign: 'center' }}>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>K / D / A</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>{statLabels.kdaLabel}</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
                       {mvpPlayer.kills}/{mvpPlayer.deaths}/{mvpPlayer.assists}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>RATIO</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>{statLabels.ratioLabel}</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#22c55e', fontFamily: '"Orbitron", monospace' }}>
-                      {(mvpPlayer.kills / Math.max(mvpPlayer.deaths, 1)).toFixed(2)}
+                      {statLabels.useRatioFromFirstBloods
+                        ? mvpPlayer.firstBloods ?? 0
+                        : (mvpPlayer.kills / Math.max(mvpPlayer.deaths, 1)).toFixed(2)}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', padding: '6px 4px', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>NOTE</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8' }}>{statLabels.ratingLabel}</div>
                     <div style={{ fontSize: '12px', fontWeight: '900', color: '#facc15', fontFamily: '"Orbitron", monospace' }}>
                       {mvpPlayer.rating}
                     </div>

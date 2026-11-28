@@ -9,6 +9,12 @@ const News = require('../models/News');
 const { saveFileToGridFS } = require('../utils/gridfsStorage');
 const { syncMatchHighlightsToCollection } = require('./highlightController');
 const {
+  getPresetForGame,
+  resolveMatchPlayers,
+  buildRoundsOrMapsForGame,
+  buildPlayerStatsForMatch
+} = require('../utils/gameScoringRules');
+const {
   UPLOADS_DIR,
   resolveLocalUploadPath,
   getExactVideoDurationSeconds,
@@ -83,7 +89,16 @@ const getMatchById = async (req, res, next) => {
 // @access  Privé (Admin/Staff)
 const createMatch = async (req, res, next) => {
   try {
-    const match = await Match.create(req.body);
+    const payload = { ...req.body };
+    const gamePreset = getPresetForGame(payload.game);
+    if (!gamePreset.hasScore) {
+      payload.scoreDWT = 0;
+      payload.scoreOpponent = 0;
+    }
+    if (Array.isArray(payload.confirmedPlayers)) {
+      payload.confirmedPlayers = [...new Set(payload.confirmedPlayers.map((p) => String(p || '').trim()).filter(Boolean))];
+    }
+    const match = await Match.create(payload);
     res.status(201).json({
       success: true,
       message: 'Match programmé avec succès !',
@@ -165,12 +180,17 @@ const notifyMatchParticipantsOnFinish = async (match) => {
       }).select('_id');
       if (existing) continue;
 
+      const notifPreset = getPresetForGame(match.game);
+      const scoreInfoText = notifPreset.hasScore
+        ? ` (${match.scoreDWT ?? 0}-${match.scoreOpponent ?? 0})`
+        : ` (${match.game})`;
+
       await Notification.create({
         recipient: u._id,
         recipientRole: 'user',
         type: 'system',
         title: `Match terminé : DWT vs ${match.opponent} (${match.game})`,
-        message: `Votre replay complet et vos statistiques personnelles du match (${match.scoreDWT ?? 0}-${match.scoreOpponent ?? 0}) sont disponibles dans votre Espace Joueur.`,
+        message: `Votre replay complet et vos statistiques personnelles du match${scoreInfoText} sont disponibles dans votre Espace Joueur.`,
         metadata: {
           matchId: String(match._id),
           matchFinishNotifId: String(match._id)
@@ -196,6 +216,16 @@ const updateMatch = async (req, res, next) => {
     }
 
     const setFields = { ...req.body };
+    const effectiveGame = typeof req.body.game === 'string' ? req.body.game : existingMatch.game;
+    const gamePreset = getPresetForGame(effectiveGame);
+    if (!gamePreset.hasScore) {
+      setFields.scoreDWT = 0;
+      setFields.scoreOpponent = 0;
+    }
+    if (Array.isArray(req.body.confirmedPlayers)) {
+      setFields.confirmedPlayers = [...new Set(req.body.confirmedPlayers.map((p) => String(p || '').trim()).filter(Boolean))];
+    }
+
     const gameChanged =
       typeof req.body.game === 'string' &&
       req.body.game.trim().toLowerCase() !== (existingMatch.game || '').trim().toLowerCase();
@@ -203,6 +233,8 @@ const updateMatch = async (req, res, next) => {
       typeof req.body.opponent === 'string' &&
       req.body.opponent.trim().toLowerCase() !== (existingMatch.opponent || '').trim().toLowerCase();
     const resetToUpcoming = req.body.status === 'upcoming' && existingMatch.status !== 'upcoming';
+    const metaFieldsChanged =
+      req.body.confirmedPlayers !== undefined || req.body.scoreDWT !== undefined || req.body.scoreOpponent !== undefined;
 
     const mongoUpdate = { $set: setFields };
 
@@ -234,6 +266,45 @@ const updateMatch = async (req, res, next) => {
         await syncMatchHighlightsToCollection(match);
       } catch (syncErr) {
         console.error('Erreur nettoyage highlights après modification match :', syncErr.message);
+      }
+    } else if (metaFieldsChanged && match.analysis && Array.isArray(match.analysis.highlights) && match.analysis.highlights.length > 0) {
+      // Actualiser immédiatement stats, périodes et joueurs alignés sans relancer FFmpeg
+      const opponentName = match.opponent || 'Adversaire';
+      const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
+      const { rosterNames, roleMap } = await resolveMatchPlayers(match, Player, gamePreset);
+      const realScoreDWT = gamePreset.hasScore && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
+      const realScoreOpp = gamePreset.hasScore && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
+
+      match.analysis.roundsOrMaps = buildRoundsOrMapsForGame({
+        match,
+        preset: gamePreset,
+        realScoreDWT,
+        realScoreOpp,
+        opponentName,
+        totalDurationSec: match.recordingDuration || 900
+      });
+      const statsRes = buildPlayerStatsForMatch({
+        dwtRosterNames: rosterNames,
+        roleMap,
+        opponentName,
+        opponentTag,
+        preset: gamePreset,
+        realScoreDWT,
+        realScoreOpp
+      });
+      if (match.mvpVoting?.status === 'closed' && match.mvp) {
+        const chosen = statsRes.playerStats.find((p) => p.team === 'DWT' && p.gamertag === match.mvp);
+        if (chosen) chosen.mvpBadge = true;
+      }
+      match.analysis.playerStats = statsRes.playerStats;
+      const scoreSummaryText = gamePreset.hasScore ? `score ${realScoreDWT}-${realScoreOpp}, ` : '';
+      match.analysis.summary = `Résumé réel du match ${match.game} contre ${opponentName} (${scoreSummaryText}joueurs : ${rosterNames.join(', ')}, durée totale ${formatSecondsToMMSS(match.recordingDuration || 900)}). ${match.analysis.highlights.length} highlights générés.`;
+      match.markModified('analysis');
+      await match.save();
+      try {
+        await syncMatchHighlightsToCollection(match);
+      } catch (syncErr) {
+        console.error('Erreur sync highlights après maj joueurs/score :', syncErr.message);
       }
     }
 
@@ -349,68 +420,6 @@ const rsvpMatch = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-};
-
-// Configuration des agents / rôles et maps par jeu
-const GAME_ANALYSIS_PRESETS = {
-  football: {
-    type: 'football',
-    agents: [
-      'Attaquant de Pointe (Buteur)',
-      'Meneur de Jeu Créateur (N°10)',
-      'Ailier Percutant (Dribbleur)',
-      'Milieu Récupérateur (Sentinelle)',
-      'Gardien Décisif (Dernier Rempart)'
-    ],
-    maps: ['eFootball Stadium Arena', 'San Siro Virtuel', 'Stadio Olimpico', 'Camp Nou eSports']
-  },
-  valorant: {
-    type: 'fps',
-    agents: ['Jett', 'Omen', 'Sova', 'Killjoy', 'Reyna', 'Fade', 'Cypher', 'KAY/O', 'Viper', 'Breach'],
-    maps: ['Haven', 'Ascent', 'Bind', 'Split', 'Lotus', 'Sunset', 'Abyss']
-  },
-  cs: {
-    type: 'fps',
-    agents: ['Entry Fragger', 'Sniper AWP', 'In-Game Leader', 'Rifler / Lurker', 'Support'],
-    maps: ['Mirage', 'Inferno', 'Dust II', 'Nuke', 'Anubis', 'Ancient']
-  },
-  lol: {
-    type: 'moba',
-    agents: ['Aatrox (Top)', 'Lee Sin (Jungle)', 'Ahri (Mid)', 'Kai\'Sa (ADC)', 'Thresh (Support)', 'Viego', 'Syndra'],
-    maps: ['Faille de l\'Invocateur - Manche 1', 'Faille de l\'Invocateur - Manche 2', 'Faille de l\'Invocateur - Manche 3']
-  },
-  bloodstrike: {
-    type: 'br_fps',
-    agents: ['Ethan (Assaut)', 'EMT (Support)', 'Zero (Recon)', 'Hank (Défense)', 'Ran (Breacher)', 'Kaguya', 'Nova', 'Val'],
-    maps: ['Shutter Island - Manche 1', 'Deserted Valley - Manche 2', 'Skyline Beach - Manche 3']
-  },
-  rocket: {
-    type: 'rocket',
-    agents: ['Striker / Aerial', 'Midfield Playmaker', 'Goalkeeper / Anchor'],
-    maps: ['Champions Field', 'DFH Stadium', 'Mannfield Arena']
-  },
-  default: {
-    type: 'generic',
-    agents: ['Assaut Frontal', 'Sniper / Éclaireur', 'Stratège IGL', 'Support Tactique', 'Flanker'],
-    maps: ['Cyber Arena 01', 'District 9', 'Olympus Alpha']
-  }
-};
-
-const getPresetForGame = (gameName = '') => {
-  const g = (gameName || '').toLowerCase();
-  if (g.includes('lol') || g.includes('league of legends') || g.includes('dota')) {
-    return GAME_ANALYSIS_PRESETS.lol;
-  }
-  if (g.includes('blood') || g.includes('warzone') || g.includes('pubg') || g.includes('free fire') || g.includes('apex') || g.includes('fortnite')) {
-    return GAME_ANALYSIS_PRESETS.bloodstrike;
-  }
-  if (g.includes('rocket')) return GAME_ANALYSIS_PRESETS.rocket;
-  if (g.includes('valorant')) return GAME_ANALYSIS_PRESETS.valorant;
-  if (g.includes('cs') || g.includes('counter')) return GAME_ANALYSIS_PRESETS.cs;
-  if (g.includes('foot') || g.includes('fifa') || g.includes('ea fc') || g.includes('ea sports') || g.includes('pes') || /\bfc\b/i.test(g)) {
-    return GAME_ANALYSIS_PRESETS.football;
-  }
-  return GAME_ANALYSIS_PRESETS.default;
 };
 
 // Formater une durée en secondes vers MM:SS
@@ -596,210 +605,41 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     });
   }
 
-  // Récupérer les vrais joueurs DWT associés au jeu ou utiliser confirmedPlayers
-  let dwtRosterNames = [];
-  if (match.confirmedPlayers && match.confirmedPlayers.length > 0) {
-    dwtRosterNames = [...match.confirmedPlayers];
-  }
-
-  // Priorité 1 : joueurs réels du même jeu dans la base
-  if (dwtRosterNames.length < 5) {
-    const gamePlayers = await Player.find({
-      game: { $regex: new RegExp(match.game.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
-      isActive: true
-    }).limit(5);
-
-    gamePlayers.forEach((p) => {
-      const tag = p.gamertag || p.pseudo || p.name;
-      if (tag && !dwtRosterNames.includes(tag)) {
-        dwtRosterNames.push(tag);
-      }
-    });
-  }
-
-  // Priorité 2 : si moins de 3 joueurs trouvés pour ce jeu précis, compléter avec les autres joueurs actifs du club
-  if (dwtRosterNames.length < 3) {
-    const fallbackPlayers = await Player.find({ isActive: true }).limit(5);
-    fallbackPlayers.forEach((p) => {
-      const tag = p.gamertag || p.pseudo || p.name;
-      if (tag && !dwtRosterNames.includes(tag)) {
-        dwtRosterNames.push(tag);
-      }
-    });
-  }
-
-  dwtRosterNames = dwtRosterNames.filter(Boolean).slice(0, 5);
-  if (dwtRosterNames.length === 0) {
-    dwtRosterNames = preset.type === 'football'
-      ? ['CYRSO', 'GhostWolf_01', 'Frikha']
-      : ['Ghost Wolf', 'ShadowFang', 'NightWolf'];
-  }
-
-  // Enregistrer la liste réelle des joueurs DWT ayant disputé ce match si absente
+  // Suivre strictement la liste des joueurs confirmés de la partie (sans injecter de joueurs d'autres jeux)
+  const { rosterNames: dwtRosterNames, roleMap } = await resolveMatchPlayers(match, Player, preset);
   if (!match.confirmedPlayers || match.confirmedPlayers.length === 0) {
     match.confirmedPlayers = [...dwtRosterNames];
   }
 
-  const opponentRosterNames = preset.type === 'football'
-    ? [
-        `${opponentName} Buteur`,
-        `${opponentName} Meneur`,
-        `${opponentName} Ailier`,
-        `${opponentName} Défenseur`,
-        `${opponentName} Gardien`
-      ].slice(0, Math.max(dwtRosterNames.length, 3))
-    : [
-        `${opponentTag} Viper`,
-        `${opponentTag} Nexus`,
-        `${opponentTag} Spectre`,
-        `${opponentTag} Blade`,
-        `${opponentTag} Echo`
-      ].slice(0, Math.max(dwtRosterNames.length, 3));
+  const realScoreDWT = preset.hasScore && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
+  const realScoreOpp = preset.hasScore && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
 
-  const realScoreDWT = typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
-  const realScoreOpp = typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
-  const isDwtWinner = realScoreDWT >= realScoreOpp;
-
-  // Cartes ou Périodes jouées (adapté au sport/jeu)
-  const roundsOrMaps = [];
-  if (preset.type === 'football') {
-    const stadiumName = preset.maps[0] || 'eFootball Stadium Arena';
-    roundsOrMaps.push({
-      mapName: `${stadiumName} - 1ère Mi-temps`,
-      scoreDWT: Math.floor(realScoreDWT / 2),
-      scoreOpponent: Math.floor(realScoreOpp / 2),
-      winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
-      duration: '45:00'
-    });
-    roundsOrMaps.push({
-      mapName: `${stadiumName} - 2ème Mi-temps`,
-      scoreDWT: realScoreDWT,
-      scoreOpponent: realScoreOpp,
-      winner: realScoreDWT >= realScoreOpp ? 'DWT' : opponentName,
-      duration: '90:00'
-    });
-  } else {
-    const mapCount = match.format === 'BO1' ? 1 : Math.max(2, Math.max(1, realScoreDWT) + realScoreOpp);
-    const availableMaps = [...preset.maps];
-
-    for (let m = 0; m < mapCount; m++) {
-      const mapName = availableMaps[m % availableMaps.length] || `Carte ${m + 1}`;
-      let mScoreDWT = 13;
-      let mScoreOpp = Math.floor(Math.random() * 5) + 7;
-
-      if (!isDwtWinner && m === 0) {
-        mScoreDWT = Math.floor(Math.random() * 4) + 8;
-        mScoreOpp = 13;
-      }
-
-      roundsOrMaps.push({
-        mapName,
-        scoreDWT: mScoreDWT,
-        scoreOpponent: mScoreOpp,
-        winner: mScoreDWT > mScoreOpp ? 'DWT' : opponentName,
-        duration: `${Math.floor(Math.random() * 12) + 28}:${Math.floor(Math.random() * 50) + 10}`
-      });
-    }
-  }
-
-  // Statistiques des joueurs DWT (adaptées au jeu et au score réels)
-  const playerStats = [];
-  let topRating = 0;
-  let mvpPlayerName = dwtRosterNames[0];
-
-  dwtRosterNames.forEach((gamertag, idx) => {
-    let kills, deaths, assists, rating, adr, acs, headshotPct, firstBloods;
-
-    if (preset.type === 'football') {
-      const isLead = idx === 0;
-      kills = realScoreDWT > 0 && isLead ? realScoreDWT : 0; // Buts réels (0 si score 0-0)
-      assists = realScoreDWT > 0 && idx === 1 ? 1 : 0; // Passes décisives réelles
-      deaths = 0;
-      firstBloods = isLead ? 3 : 1; // Tirs cadrés
-      headshotPct = idx === dwtRosterNames.length - 1 ? 90 : Math.floor(Math.random() * 12) + 82; // Précision passes %
-      adr = Math.floor(Math.random() * 10) + 52;
-      acs = Math.floor(Math.random() * 25) + 75;
-      rating = Number((7.8 + (isLead ? 1.1 : Math.random() * 0.7)).toFixed(2));
-    } else {
-      const isTopFragger = idx === 0;
-      kills = isTopFragger ? Math.floor(Math.random() * 7) + 22 : Math.floor(Math.random() * 10) + 12;
-      deaths = Math.floor(Math.random() * 6) + 10;
-      assists = Math.floor(Math.random() * 9) + 4;
-      rating = Number(((kills / Math.max(deaths, 1)) * 0.95 + 0.15).toFixed(2));
-      adr = isTopFragger ? Math.floor(Math.random() * 30) + 165 : Math.floor(Math.random() * 40) + 120;
-      acs = isTopFragger ? Math.floor(Math.random() * 40) + 270 : Math.floor(Math.random() * 60) + 190;
-      headshotPct = Math.floor(Math.random() * 22) + 22;
-      firstBloods = isTopFragger ? Math.floor(Math.random() * 3) + 4 : Math.floor(Math.random() * 3) + 1;
-    }
-
-    if (rating > topRating) {
-      topRating = rating;
-      mvpPlayerName = gamertag;
-    }
-
-    playerStats.push({
-      gamertag,
-      team: 'DWT',
-      agentOrChampion: preset.agents[idx % preset.agents.length] || 'Titulaire DWT',
-      kills,
-      deaths,
-      assists,
-      rating,
-      adr,
-      acs,
-      headshotPct,
-      firstBloods,
-      mvpBadge: false
-    });
+  const roundsOrMaps = buildRoundsOrMapsForGame({
+    match,
+    preset,
+    realScoreDWT,
+    realScoreOpp,
+    opponentName,
+    totalDurationSec
   });
 
-  // Si le vote MVP est déjà clôturé, respecter le gagnant du vote ; sinon marquer le leader provisoire dans playerStats seulement si vote clos
+  const { playerStats, topRating, mvpPlayerName } = buildPlayerStatsForMatch({
+    dwtRosterNames,
+    roleMap,
+    opponentName,
+    opponentTag,
+    preset,
+    realScoreDWT,
+    realScoreOpp
+  });
+
+  // Si le vote MVP est déjà clôturé, respecter le gagnant du vote ; sinon marquer uniquement si vote clos
   const isVoteClosed = match.mvpVoting?.status === 'closed';
   const finalMvpName = isVoteClosed && match.mvp ? match.mvp : mvpPlayerName;
-  const mvpObj = playerStats.find((p) => p.gamertag === finalMvpName) || playerStats[0];
+  const mvpObj = playerStats.find((p) => p.team === 'DWT' && p.gamertag === finalMvpName) || playerStats.find((p) => p.team === 'DWT') || playerStats[0];
   if (isVoteClosed && mvpObj) {
     mvpObj.mvpBadge = true;
   }
-
-    // Statistiques des joueurs adverses
-    opponentRosterNames.forEach((gamertag, idx) => {
-      let kills, deaths, assists, rating, adr, acs, headshotPct, firstBloods;
-
-      if (preset.type === 'football') {
-        kills = realScoreOpp > 0 && idx === 0 ? realScoreOpp : 0;
-        deaths = 0;
-        assists = realScoreOpp > 0 && idx === 1 ? 1 : 0;
-        rating = Number((7.0 + Math.random() * 0.9).toFixed(2));
-        adr = Math.floor(Math.random() * 10) + 42;
-        acs = Math.floor(Math.random() * 20) + 65;
-        headshotPct = Math.floor(Math.random() * 10) + 75;
-        firstBloods = 2;
-      } else {
-        kills = Math.floor(Math.random() * 10) + 11;
-        deaths = Math.floor(Math.random() * 6) + 16;
-        assists = Math.floor(Math.random() * 7) + 3;
-        rating = Number(((kills / Math.max(deaths, 1)) * 0.92).toFixed(2));
-        adr = Math.floor(Math.random() * 30) + 115;
-        acs = Math.floor(Math.random() * 50) + 175;
-        headshotPct = Math.floor(Math.random() * 18) + 18;
-        firstBloods = Math.floor(Math.random() * 3) + 1;
-      }
-
-      playerStats.push({
-        gamertag,
-        team: 'opponent',
-        agentOrChampion: preset.agents[(idx + 2) % preset.agents.length] || 'Adversaire',
-        kills,
-        deaths,
-        assists,
-        rating,
-        adr,
-        acs,
-        headshotPct,
-        firstBloods,
-        mvpBadge: false
-      });
-    });
 
     // Événements clés du match (100% réalistes selon le jeu, incluant les buts et grosses actions des deux équipes en Football)
     let keyEvents = [];
@@ -957,7 +797,9 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
     const cutTimestampSuffix = Date.now();
-    const hudOverlayText = `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`;
+    const hudOverlayText = preset.hasScore
+      ? `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`
+      : `DARK WOLF TEAM VS ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`;
 
     // 1. Découper tous les moments d'action (du début à la fin du match) en MP4 720p30 optimisés
     const momentUrls = [];
@@ -1031,7 +873,9 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
 
     const tourLabel = (match.tournamentName || 'DWT TOURNAMENT').toUpperCase();
     const gameLabel = (match.game || 'ESPORT').toUpperCase();
-    const matchHeaderTitle = `HIGHLIGHTS | ${tourLabel} : DWT (${realScoreDWT}) VS (${realScoreOpp}) ${opponentName.toUpperCase()} | ${gameLabel}`;
+    const matchHeaderTitle = preset.hasScore
+      ? `HIGHLIGHTS | ${tourLabel} : DWT (${realScoreDWT}) VS (${realScoreOpp}) ${opponentName.toUpperCase()} | ${gameLabel}`
+      : `HIGHLIGHTS | ${tourLabel} : DWT VS ${opponentName.toUpperCase()} | ${gameLabel}`;
 
     const matchDateStr = match.matchDate
       ? new Date(match.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -1144,9 +988,11 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
 
   // Sauvegarder dans le match : le MVP officiel est affiché uniquement une fois le vote clos
   match.mvp = isVoteClosed ? finalMvpName : '';
+  const lineupSummaryText = dwtRosterNames.join(', ');
+  const scoreSummaryText = preset.hasScore ? `score ${realScoreDWT}-${realScoreOpp}, ` : '';
   match.analysis = {
     analyzedAt: new Date(),
-    summary: `Résumé réel du match ${match.game} contre ${opponentName} (${realScoreDWT}-${realScoreOpp}, durée totale ${formatSecondsToMMSS(totalDurationSec)}). ${highlights.length} extraits de ${segments[0].duration} générés.`,
+    summary: `Résumé réel du match ${match.game} contre ${opponentName} (${scoreSummaryText}joueurs : ${lineupSummaryText}, durée totale ${formatSecondsToMMSS(totalDurationSec)}). ${highlights.length} highlights générés.`,
     mvp: {
       gamertag: isVoteClosed ? finalMvpName : '',
       rating: topRating,
@@ -1455,6 +1301,9 @@ const publishHighlight = async (req, res, next) => {
     if (publishToNews) {
       const presetForNews = getPresetForGame(match.game);
       const isFootball = presetForNews.type === 'football';
+      const newsResultLine = presetForNews.hasScore
+        ? `- **Score final** : Dark Wolf Team ${match.scoreDWT || 0} - ${match.scoreOpponent || 0} ${match.opponent}`
+        : `- **Mode** : ${match.game} — Combat & Survie (Escouade DWT vs ${match.opponent})`;
       const topPlayers = (match.analysis.playerStats || [])
         .filter((p) => p.team === 'DWT')
         .sort((a, b) => b.rating - a.rating);
@@ -1464,6 +1313,8 @@ const publishHighlight = async (req, res, next) => {
         .map((p) =>
           isFootball
             ? `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} but(s), ${p.assists} passe(s), note ${p.rating}/10`
+            : presetForNews.type === 'br_fps'
+            ? `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} éliminations, ${p.adr} dégâts, rating ${p.rating}`
             : `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} / ${p.deaths} / ${p.assists}, rating ${p.rating}`
         )
         .join('\n');
@@ -1483,7 +1334,7 @@ const publishHighlight = async (req, res, next) => {
 La Dark Wolf Team affrontait **${match.opponent}** le **${matchDateStr}** dans le cadre de **${match.tournamentName || 'Compétition Officielle'}** sur **${match.game}**.
 
 ### Résultat et données réelles du match
-- **Score final** : Dark Wolf Team ${match.scoreDWT || 0} - ${match.scoreOpponent || 0} ${match.opponent}
+${newsResultLine}
 - **Format** : ${match.format || 'BO3'}
 - **Joueurs alignés** : ${playersLine || 'Effectif DWT'}
 - **MVP du match** : **${mvpLine}**

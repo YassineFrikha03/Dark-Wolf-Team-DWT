@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import API from '../services/api';
 import { useBroadcast } from '../context/BroadcastContext';
+import { getGameScoringConfig } from '../utils/gameStatsLabels';
 
 const NativeBroadcasterModal = ({
   match: propMatch,
@@ -220,6 +221,25 @@ const NativeBroadcasterModal = ({
             </h2>
             <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
               Diffusez DWT vs {match.opponent} ({match.game}) en direct. Vous pourrez ensuite parcourir toutes les pages du site comme visiteur sans interrompre le live.
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', fontSize: '11px' }}>
+              <span style={{ padding: '2px 8px', borderRadius: '5px', background: 'rgba(56,189,248,0.12)', color: '#38bdf8', fontWeight: '700' }}>
+                {match.tournamentName || 'Tournoi DWT'} • {match.format || 'BO3'}
+              </span>
+              {getGameScoringConfig(match.game).hasScore ? (
+                <span style={{ padding: '2px 8px', borderRadius: '5px', background: 'rgba(230,0,0,0.14)', color: '#ff4d4d', fontWeight: '800' }}>
+                  Score Live : DWT {match.scoreDWT ?? 0} - {match.scoreOpponent ?? 0} {match.opponent}
+                </span>
+              ) : (
+                <span style={{ padding: '2px 8px', borderRadius: '5px', background: 'rgba(230,0,0,0.14)', color: '#ff4d4d', fontWeight: '800' }}>
+                  Mode Battle Royale (Fights & Kills • Sans Score)
+                </span>
+              )}
+              {Array.isArray(match.confirmedPlayers) && match.confirmedPlayers.length > 0 && (
+                <span style={{ padding: '2px 8px', borderRadius: '5px', background: 'rgba(34,197,94,0.12)', color: '#4ade80', fontWeight: '700' }}>
+                  Joueurs : {match.confirmedPlayers.join(', ')}
+                </span>
+              )}
             </div>
           </div>
         </div>

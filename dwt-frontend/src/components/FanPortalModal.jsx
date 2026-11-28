@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import API from '../services/api';
+import { getGameScoringConfig } from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 import {
   Shield,
@@ -743,11 +744,21 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                 </div>
               ) : (
                 upcomingMatches.map((m) => {
+                  const mScoring = getGameScoringConfig(m.game);
+                  const mCandidates = (Array.isArray(m.confirmedPlayers) && m.confirmedPlayers.length > 0)
+                    ? m.confirmedPlayers.map((name) => {
+                        const dbP = rosterPlayers.find((p) => (p.gamertag || '').toLowerCase() === name.toLowerCase());
+                        return dbP || { _id: name, gamertag: name, role: 'Titulaire' };
+                      })
+                    : (rosterPlayers.filter((p) => (p.game || '').toLowerCase() === (m.game || '').toLowerCase()).length
+                        ? rosterPlayers.filter((p) => (p.game || '').toLowerCase() === (m.game || '').toLowerCase())
+                        : rosterPlayers);
+                  const defaultMvpPick = mCandidates[0]?.gamertag || 'Titulaire DWT';
                   const input = predictionInputs[m._id] || {
                     predictedWinner: 'DWT',
-                    scoreDWT: 2,
-                    scoreOpponent: 1,
-                    predictedMVP: 'ShadowFang'
+                    scoreDWT: mScoring.hasScore ? 2 : 0,
+                    scoreOpponent: mScoring.hasScore ? 1 : 0,
+                    predictedMVP: defaultMvpPick
                   };
                   const isSubmitting = submittingPred[m._id];
                   const existingUserPred = myPredictions.find((p) => p.match?._id === m._id || p.match === m._id);
@@ -838,31 +849,37 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
 
                       {/* Score & MVP Selectors */}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', background: 'rgba(0,0,0,0.3)', padding: '14px', borderRadius: '10px', marginBottom: '16px' }}>
-                        {/* Score Inputs */}
-                        <div>
-                          <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '6px', fontWeight: '700' }}>
-                            Score Prédit (ex: 2 - 1)
-                          </label>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <input
-                              type="number"
-                              min="0"
-                              max="5"
-                              value={input.scoreDWT}
-                              onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
-                              style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
-                            />
-                            <span style={{ color: '#64748b' }}>-</span>
-                            <input
-                              type="number"
-                              min="0"
-                              max="5"
-                              value={input.scoreOpponent}
-                              onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
-                              style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
-                            />
+                        {/* Score Inputs (uniquement pour les jeux à score) */}
+                        {mScoring.hasScore ? (
+                          <div>
+                            <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '6px', fontWeight: '700' }}>
+                              Score Prédit (ex: 2 - 1)
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max="10"
+                                value={input.scoreDWT}
+                                onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
+                                style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
+                              />
+                              <span style={{ color: '#64748b' }}>-</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="10"
+                                value={input.scoreOpponent}
+                                onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
+                                style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
+                              />
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
+                            Mode Battle Royale ({m.game}) • Pronostic par équipe et MVP
+                          </div>
+                        )}
 
                         {/* MVP Select */}
                         <div>
@@ -882,7 +899,7 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                               fontSize: '12px'
                             }}
                           >
-                            {(rosterPlayers.filter((p) => p.game === m.game).length ? rosterPlayers.filter((p) => p.game === m.game) : rosterPlayers).map((p) => (
+                            {mCandidates.map((p) => (
                               <option key={p._id || p.gamertag} value={p.gamertag}>
                                 {p.gamertag} ({p.role || p.game})
                               </option>

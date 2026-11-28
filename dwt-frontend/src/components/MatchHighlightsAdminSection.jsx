@@ -31,7 +31,7 @@ import LiveMatchModal from './LiveMatchModal';
 import { useBroadcast } from '../context/BroadcastContext';
 import { getCleanEmbedUrl, parseMediaFragmentBounds } from './VideoPlayerModal';
 import { getImageUrl } from '../utils/imageUrl';
-import { getGameStatLabels } from '../utils/gameStatsLabels';
+import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
 
 const isNativeMediaUrl = (url = '') => {
   const clean = (url || '').trim().toLowerCase();
@@ -862,9 +862,10 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             >
               {(filteredMatches.length > 0 ? filteredMatches : safeMatches).map((m) => {
                 const hCount = Array.isArray(m.analysis?.highlights) ? m.analysis.highlights.length : 0;
+                const mCfg = getGameScoringConfig(m.game);
                 return (
                   <option key={m._id} value={m._id}>
-                    DWT vs {m.opponent} • {m.game} ({m.scoreDWT || 0} - {m.scoreOpponent || 0}) • {hCount} highlights
+                    DWT vs {m.opponent} • {m.game} {mCfg.hasScore ? `(${m.scoreDWT || 0} - ${m.scoreOpponent || 0})` : '(Sans Score)'} • {hCount} highlights
                   </option>
                 );
               })}
@@ -936,11 +937,20 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
               alignItems: 'center'
             }}
           >
-            {/* Score + Date + Durée réelle */}
+            {/* Score (si jeu à score) + Date + Durée réelle */}
             <div>
-              <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff' }}>
-                DWT <span style={{ color: '#e60000' }}>{currentMatch.scoreDWT || 0}</span> : <span style={{ color: '#38bdf8' }}>{currentMatch.scoreOpponent || 0}</span> {currentMatch.opponent}
-              </div>
+              {getGameScoringConfig(currentMatch.game).hasScore ? (
+                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff' }}>
+                  DWT <span style={{ color: '#e60000' }}>{currentMatch.scoreDWT || 0}</span> : <span style={{ color: '#38bdf8' }}>{currentMatch.scoreOpponent || 0}</span> {currentMatch.opponent}
+                </div>
+              ) : (
+                <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '15px', fontWeight: '900', color: '#fff' }}>
+                  DARK WOLF TEAM <span style={{ color: '#e60000' }}>VS</span> {currentMatch.opponent?.toUpperCase()}
+                  <span style={{ fontSize: '10px', marginLeft: '8px', padding: '2px 7px', borderRadius: '4px', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', fontWeight: '800' }}>
+                    SANS SCORE (BATTLE ROYALE)
+                  </span>
+                </div>
+              )}
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#94a3b8', marginTop: '4px', flexWrap: 'wrap' }}>
                 <Calendar size={12} color="#38bdf8" />
                 <span>{matchDateFormatted}</span>
