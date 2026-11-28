@@ -44,7 +44,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Stream-MimeType']
 };
 app.use(cors(corsOptions));
 
@@ -161,6 +161,11 @@ const server = app.listen(PORT, () => {
   console.log(`Serveur Dark Wolf Team démarré sur http://localhost:${PORT}`);
   console.log(`API prête à l'adresse : http://localhost:${PORT}/api`);
 });
+
+// Autoriser les traitements longs (analyse FFmpeg + découpage Highlights + upload GridFS) sans coupure à 120s
+server.requestTimeout = 10 * 60 * 1000;
+server.timeout = 10 * 60 * 1000;
+server.keepAliveTimeout = 65 * 1000;
 
 // Gestion des rejets de promesses non gérés
 process.on('unhandledRejection', (err) => {

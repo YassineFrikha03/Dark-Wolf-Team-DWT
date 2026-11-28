@@ -1,0 +1,10 @@
+{
+  "ignore": [
+    "uploads/",
+    "uploads/*",
+    "*.mp4",
+    "*.webm",
+    "*.mkv",
+    "*.log"
+  ]
+}

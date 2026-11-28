@@ -14,6 +14,7 @@ const {
   getExactVideoDurationSeconds,
   remuxSeekableMedia,
   detectScenePeakTimestamps,
+  detectGameActionMoments,
   cutHighlightClip,
   concatHighlightClips
 } = require('../utils/videoHighlights');
@@ -426,15 +427,24 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   const opponentName = match.opponent || 'Adversaire';
   const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
 
-  // Vérifier s'il existe une vidéo réelle enregistrée/téléversée pour ce match afin d'en mesurer la vraie durée et les temps forts
+  const isFootballCategory = preset.type === 'football' || preset.type === 'rocket';
+  const detectionCategory = isFootballCategory ? 'football' : 'combat';
+
+  // Vérifier s'il existe une vidéo réelle enregistrée/téléversée pour mesurer la vraie durée et détecter les temps forts ciblés par catégorie de jeu
   const rawBaseVideoUrl = (match.vodUrl || match.streamUrl || '').split('#')[0];
   const localVideoPath = resolveLocalUploadPath(rawBaseVideoUrl);
   let exactProbedDuration = 0;
-  let scenePeaks = [];
+  let detectedActionMoments = [];
   if (localVideoPath) {
-    [exactProbedDuration, scenePeaks] = await Promise.all([
+    const initialDurHint = Number(options.recordingDuration || match.recordingDuration || 0);
+    const targetDetectCount = initialDurHint >= 60 ? 6 : 4;
+    [exactProbedDuration, detectedActionMoments] = await Promise.all([
       getExactVideoDurationSeconds(localVideoPath),
-      detectScenePeakTimestamps(localVideoPath)
+      detectGameActionMoments(localVideoPath, {
+        gameCategory: detectionCategory,
+        targetCount: targetDetectCount,
+        totalDurationSec: initialDurHint
+      })
     ]);
   }
 
@@ -447,44 +457,92 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
 
   const requestedCount = totalDurationSec < 5 ? 2 : Number(options.highlightCount) === 2 ? 2 : 3;
 
-  // Sélectionner 4 à 6 temps forts répartis sur TOUTE la durée du match (début -> milieu -> tournants -> money time -> fin)
-  // afin de produire un vrai montage type Real Madrid / Pro Esports YouTube au lieu d'un simple extrait du début.
+  // Sélectionner 4 à 6 vrais moments d'action ciblés selon le jeu (Fights & Kills pour FPS/BR/MOBA ; Grosses Actions & Buts des 2 équipes pour Football)
   const momentTargetCount = totalDurationSec >= 60 ? 6 : totalDurationSec >= 18 ? 4 : requestedCount;
   const momentClipSec =
     totalDurationSec >= 300
-      ? Math.min(22, Math.max(10, Math.round((totalDurationSec * 0.16) / momentTargetCount)))
+      ? Math.min(20, Math.max(12, Math.round((totalDurationSec * 0.16) / momentTargetCount)))
       : totalDurationSec >= 45
-      ? Math.min(12, Math.max(7, Math.round((totalDurationSec * 0.4) / momentTargetCount)))
+      ? Math.min(13, Math.max(8, Math.round((totalDurationSec * 0.42) / momentTargetCount)))
       : Math.max(2, Math.round(totalDurationSec / momentTargetCount));
 
-  const momentPhaseNames = ['COUP D ENVOI', 'TEMPS FORT', 'ACTION CLE', 'TOURNANT DU MATCH', 'CLIMAX', 'MONEY TIME & FIN'];
+  const combatPhaseNames = [
+    'PREMIER FIGHT & KILLS',
+    'ENGAGEMENT RAPPROCHE',
+    'MULTI-KILL & DUEL',
+    'TEMPS FORT COMBAT',
+    'CLUTCH DECISIF',
+    'FIGHT FINAL & FIN'
+  ];
+  const footballPhaseNames = [
+    'ENTAME & GROSSE ACTION',
+    'OCCASION & FRAPPE',
+    'ACTION DE BUT (2 EQUIPES)',
+    'TEMPS FORT DU MATCH',
+    'PARADE & CONTRE-ATTAQUE',
+    'FINALE & MONEY TIME'
+  ];
+  const momentPhaseNames = isFootballCategory ? footballPhaseNames : combatPhaseNames;
+
+  const usableMoments = detectedActionMoments.slice(0, momentTargetCount);
   const momentWindows = [];
-  for (let m = 0; m < momentTargetCount; m++) {
-    const zoneStart = (totalDurationSec * m) / momentTargetCount;
-    const zoneEnd = (totalDurationSec * (m + 1)) / momentTargetCount;
-    const zonePeaks = scenePeaks.filter((t) => t >= zoneStart && t <= zoneEnd);
-    const centerTime =
-      zonePeaks.length > 0
-        ? zonePeaks[Math.floor(zonePeaks.length / 2)]
-        : zoneStart + (zoneEnd - zoneStart) * (m === momentTargetCount - 1 ? 0.65 : 0.45);
-    const startSec = Math.max(0, Math.min(totalDurationSec - momentClipSec, Math.round(centerTime - momentClipSec / 3)));
-    const endSec = Math.min(totalDurationSec, startSec + momentClipSec);
-    const durSec = Math.max(1, endSec - startSec);
-    momentWindows.push({
-      startSeconds: startSec,
-      endSeconds: endSec,
-      durationSec: durSec,
-      phaseLabel: momentPhaseNames[Math.min(momentPhaseNames.length - 1, Math.round((m / Math.max(1, momentTargetCount - 1)) * (momentPhaseNames.length - 1)))]
+  if (usableMoments.length >= 2) {
+    usableMoments.forEach((act, idx) => {
+      const before = act.windowBefore || (isFootballCategory ? 8 : 5);
+      const scaleLead = momentClipSec >= before + 4 ? before : Math.round(momentClipSec * (isFootballCategory ? 0.55 : 0.4));
+      const startSec = Math.max(0, Math.min(totalDurationSec - momentClipSec, Math.round(act.time - scaleLead)));
+      const endSec = Math.min(totalDurationSec, startSec + momentClipSec);
+      const durSec = Math.max(1, endSec - startSec);
+      const fallbackLabel =
+        momentPhaseNames[Math.min(momentPhaseNames.length - 1, Math.round((idx / Math.max(1, usableMoments.length - 1)) * (momentPhaseNames.length - 1)))];
+      const specificLabel = isFootballCategory
+        ? act.tag === 'goal_or_major_chance'
+          ? 'BUT / GROSSE OCCASION'
+          : fallbackLabel
+        : act.tag === 'kill_cluster'
+        ? 'MULTI-KILL & FIGHT'
+        : fallbackLabel;
+      momentWindows.push({
+        startSeconds: startSec,
+        endSeconds: endSec,
+        durationSec: durSec,
+        actionTag: act.tag || (isFootballCategory ? 'big_play' : 'fight'),
+        phaseLabel: specificLabel
+      });
     });
+  } else {
+    for (let m = 0; m < momentTargetCount; m++) {
+      const zoneStart = (totalDurationSec * m) / momentTargetCount;
+      const zoneEnd = (totalDurationSec * (m + 1)) / momentTargetCount;
+      const zonePeak = usableMoments.find((a) => a.time >= zoneStart && a.time <= zoneEnd);
+      const centerTime = zonePeak
+        ? zonePeak.time
+        : zoneStart + (zoneEnd - zoneStart) * (m === momentTargetCount - 1 ? 0.65 : 0.45);
+      const leadSec = Math.round(momentClipSec * (isFootballCategory ? 0.55 : 0.35));
+      const startSec = Math.max(0, Math.min(totalDurationSec - momentClipSec, Math.round(centerTime - leadSec)));
+      const endSec = Math.min(totalDurationSec, startSec + momentClipSec);
+      const durSec = Math.max(1, endSec - startSec);
+      momentWindows.push({
+        startSeconds: startSec,
+        endSeconds: endSec,
+        durationSec: durSec,
+        actionTag: isFootballCategory ? 'big_play' : 'fight',
+        phaseLabel: momentPhaseNames[Math.min(momentPhaseNames.length - 1, Math.round((m / Math.max(1, momentTargetCount - 1)) * (momentPhaseNames.length - 1)))]
+      });
+    }
   }
 
-  // Segments descriptifs affichés pour les 3 cartes Highlights
+  // Segments descriptifs affichés pour les 3 cartes Highlights selon la catégorie de jeu
+  const actionSummaryTag = isFootballCategory ? 'Buts & Grosses Actions' : 'Fights & Kills';
+  const midLabelTag = isFootballCategory ? 'Grosses Actions & Buts' : 'Fights & Multi-Kills';
+  const endLabelTag = isFootballCategory ? 'Buts & Money Time' : 'Clutch, Kills & Fin';
+
   const phaseLabels = requestedCount === 2
-    ? ['Best-Of Complet (Tout le Match)', 'Money Time & Actions Clés']
+    ? [`Best-Of ${actionSummaryTag}`, `${endLabelTag}`]
     : [
-        `Résumé Officiel Complet (${momentWindows.length} Temps Forts • 00:00 -> ${formatSecondsToMMSS(totalDurationSec)})`,
-        'Actions Décisives & Tournants du Match',
-        'Money Time & Séquence Finale'
+        `Résumé ${actionSummaryTag} (${momentWindows.length} Temps Forts • 00:00 -> ${formatSecondsToMMSS(totalDurationSec)})`,
+        midLabelTag,
+        endLabelTag
       ];
 
   const segments = [];
@@ -520,21 +578,21 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       endSeconds: totalDurationSec,
       durationSec: fullReelDur,
       duration: formatSecondsToMMSS(fullReelDur),
-      clipTimestamp: `00:00 -> ${formatSecondsToMMSS(totalDurationSec)} (${momentWindows.length} Temps Forts)`
+      clipTimestamp: `00:00 -> ${formatSecondsToMMSS(totalDurationSec)} (${momentWindows.length} ${actionSummaryTag})`
     });
     segments.push({
       startSeconds: midSlice[0]?.startSeconds || 0,
       endSeconds: midSlice[midSlice.length - 1]?.endSeconds || totalDurationSec,
       durationSec: midDur,
       duration: formatSecondsToMMSS(midDur),
-      clipTimestamp: `${formatSecondsToMMSS(midSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(midSlice[midSlice.length - 1]?.endSeconds || totalDurationSec)} (Actions Clés)`
+      clipTimestamp: `${formatSecondsToMMSS(midSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(midSlice[midSlice.length - 1]?.endSeconds || totalDurationSec)} (${midLabelTag})`
     });
     segments.push({
       startSeconds: endSlice[0]?.startSeconds || 0,
       endSeconds: totalDurationSec,
       durationSec: endDur,
       duration: formatSecondsToMMSS(endDur),
-      clipTimestamp: `${formatSecondsToMMSS(endSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(totalDurationSec)} (Money Time)`
+      clipTimestamp: `${formatSecondsToMMSS(endSlice[0]?.startSeconds || 0)} -> ${formatSecondsToMMSS(totalDurationSec)} (${endLabelTag})`
     });
   }
 
@@ -743,48 +801,66 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       });
     });
 
-    // Événements clés du match (100% réalistes selon le jeu)
+    // Événements clés du match (100% réalistes selon le jeu, incluant les buts et grosses actions des deux équipes en Football)
     let keyEvents = [];
     if (preset.type === 'football') {
       if (realScoreDWT === 0 && realScoreOpp === 0) {
         keyEvents = [
           {
             time: '24e minute',
-            title: `Arrêt réflexe du gardien DWT face à ${opponentName}`,
-            description: `Détente horizontale plongeante sur une frappe cadrée adverse pour préserver notre cage inviolée.`,
+            title: `Grosses occasions & arrêt réflexe face à ${opponentName}`,
+            description: `Parade décisive sur une frappe cadrée de ${opponentName} suivie d'une relance rapide des deux blocs.`,
             type: 'save'
           },
           {
             time: '62e minute',
             title: `Frappe puissante de ${mvpPlayerName} sur le montant`,
-            description: `Une-deux rapide à l'entrée de la surface et tir brossé percutant le poteau gauche de ${opponentName}.`,
+            description: `Une-deux rapide à l'entrée de la surface et tir brossé frôlant la lucarne de ${opponentName}.`,
             type: 'shot'
           },
           {
             time: '89e minute',
-            title: `Sauvetage in extremis sur la ligne de but`,
-            description: `Tacle glissé salvateur de la défense Dark Wolf Team scellant le clean sheet 0-0.`,
+            title: `Temps fort final et duels des deux équipes`,
+            description: `Dernières incursions offensives de DWT et ${opponentName} repoussées dans les dernières secondes.`,
             type: 'defense'
           }
         ];
       } else {
+        const oppGoalOrChanceEvent =
+          realScoreOpp > 0
+            ? {
+                time: '54e minute',
+                title: `Réaction offensive et réalisation de ${opponentName}`,
+                description: `Action construite et finition de ${opponentName} dans la surface, relançant la tension du match (${realScoreDWT}-${realScoreOpp}).`,
+                type: 'goal'
+              }
+            : {
+                time: '54e minute',
+                title: `Contre-attaque éclair orchestrée par ${dwtRosterNames[1] || mvpPlayerName}`,
+                description: `Transition rapide en trois passes mettant à rude épreuve la défense de ${opponentName}.`,
+                type: 'assist'
+              };
+        const dwtGoalOrSaveEvent =
+          realScoreDWT > 0
+            ? {
+                time: '34e minute',
+                title: `But décisif de ${mvpPlayerName} pour Dark Wolf Team`,
+                description: `Enchaînement amorti et frappe limpide dans le petit filet face à ${opponentName}.`,
+                type: 'goal'
+              }
+            : {
+                time: '34e minute',
+                title: `Grosse occasion de ${mvpPlayerName} et arrêt du gardien adverse`,
+                description: `Combinaison dans la surface conclue par une frappe puissante repoussée in extremis.`,
+                type: 'shot'
+              };
         keyEvents = [
-          {
-            time: '34e minute',
-            title: `But d'anthologie de ${mvpPlayerName}`,
-            description: `Enchaînement amorti et frappe limpide dans le petit filet opposé face à ${opponentName}.`,
-            type: 'goal'
-          },
-          {
-            time: '68e minute',
-            title: `Contre-attaque éclair orchestrée par ${dwtRosterNames[1] || mvpPlayerName}`,
-            description: `Transition ultra-rapide en trois passes déstabilisant l'alignement adverse.`,
-            type: 'assist'
-          },
+          dwtGoalOrSaveEvent,
+          oppGoalOrChanceEvent,
           {
             time: '88e minute',
-            title: `Parade décisive scellant la victoire`,
-            description: `Intervention impeccable du dernier rempart face au pressing final de ${opponentName}.`,
+            title: `Fin de match électrique : buts, parades et dernières actions`,
+            description: `Ultimes occasions franches des deux équipes avant le coup de sifflet final (${realScoreDWT}-${realScoreOpp}).`,
             type: 'save'
           }
         ];
@@ -962,57 +1038,57 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       : '';
 
     let highlightTemplates = [];
-    if (preset.type === 'football') {
+    if (isFootballCategory) {
       if (realScoreDWT === 0 && realScoreOpp === 0) {
         highlightTemplates = [
           {
             title: montageUrl
-              ? `${matchHeaderTitle} (Best-Of Complet)`
+              ? `${matchHeaderTitle} (Grosses Actions)`
               : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
-            description: `Actions marquantes et Clean Sheet 0-0 face à ${opponentName}${matchDateStr ? ` le ${matchDateStr}` : ''} avec ${dwtRosterNames[0]}.`,
+            description: `Grosses occasions, frappes, parades et temps forts des deux équipes face à ${opponentName}${matchDateStr ? ` le ${matchDateStr}` : ''} (0-0).`,
             player: dwtRosterNames[0],
             impactScore: 97,
-            category: 'Broadcast Highlights'
+            category: 'Buts & Grosses Actions'
           },
           {
-            title: `Occasions Franches & Duels Clés : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
-            description: `Séquence intense et occasions offensives de ${dwtRosterNames[1] || dwtRosterNames[0]} face à ${opponentName}.`,
+            title: `Occasions Franches & Parades des 2 Équipes : DWT vs ${opponentName}`,
+            description: `Meilleures situations offensives de DWT et ${opponentName} sélectionnées sur les pics d'intensité du match.`,
             player: dwtRosterNames[1] || dwtRosterNames[0],
             impactScore: 94,
-            category: 'Occasion Clé'
+            category: 'Occasions & Buts'
           },
           {
-            title: `Temps Additionnel & Arrêts Décisifs : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
-            description: `Fin de rencontre et solidarité défensive préservant le match nul 0-0 face à ${opponentName}.`,
+            title: `Fin de Match & Dernières Occasions : DWT vs ${opponentName}`,
+            description: `Temps forts de fin de rencontre et ultimes attaques des deux équipes pour faire la différence (0-0).`,
             player: dwtRosterNames[2] || dwtRosterNames[0],
             impactScore: 95,
-            category: 'Arrêt Décisif'
+            category: 'Temps Additionnel'
           }
         ];
       } else {
         highlightTemplates = [
           {
             title: montageUrl
-              ? `${matchHeaderTitle} (Résumé Complet)`
+              ? `${matchHeaderTitle} (Buts & Grosses Actions)`
               : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
-            description: `Meilleurs moments, buts et occasions décisives de DWT face à ${opponentName} (Score : ${realScoreDWT}-${realScoreOpp}).`,
+            description: `Tous les buts et grosses actions des deux équipes (Dark Wolf Team ${realScoreDWT}-${realScoreOpp} ${opponentName}) réunis en montage complet.`,
             player: dwtRosterNames[0],
             impactScore: 98,
-            category: 'Broadcast Highlights'
+            category: 'Buts & Grosses Actions'
           },
           {
-            title: `Construction & Occasion Décisive : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
-            description: `Combinaisons collectives de ${dwtRosterNames[1] || dwtRosterNames[0]} face au bloc de ${opponentName}.`,
+            title: `Buts & Offensives des 2 Équipes : DWT (${realScoreDWT}-${realScoreOpp}) ${opponentName}`,
+            description: `Réalisations marquantes, contre-attaques et grosses occasions de DWT comme de ${opponentName} au cœur du match.`,
             player: dwtRosterNames[1] || dwtRosterNames[0],
-            impactScore: 94,
-            category: 'Action Collective'
+            impactScore: 95,
+            category: 'Occasions & Buts'
           },
           {
-            title: `Money Time & Clôture du Match : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
-            description: `Séquence de fin de match scellant le score final (${realScoreDWT}-${realScoreOpp}) face à ${opponentName}.`,
+            title: `Buts Tardifs & Money Time : DWT vs ${opponentName} (${realScoreDWT}-${realScoreOpp})`,
+            description: `Derniers buts, arrêts réflexes et tournants de fin de match des deux équipes.`,
             player: dwtRosterNames[2] || dwtRosterNames[0],
             impactScore: 95,
-            category: 'Money Time'
+            category: 'Temps Additionnel'
           }
         ];
       }
@@ -1020,26 +1096,26 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       highlightTemplates = [
         {
           title: montageUrl
-            ? `${matchHeaderTitle} (Best-Of Complet)`
+            ? `${matchHeaderTitle} (Fights & Kills)`
             : `${matchHeaderTitle} (${segments[0].clipTimestamp})`,
-          description: `Temps forts officiels de l'affrontement ${match.game} face à ${opponentName} (${realScoreDWT}-${realScoreOpp}) avec ${dwtRosterNames[0]}.`,
+          description: `Best-of des plus gros fights, échanges de tirs et éliminations (kills) du match ${match.game} face à ${opponentName} avec ${dwtRosterNames[0]}.`,
           player: dwtRosterNames[0],
-          impactScore: 97,
-          category: 'Broadcast Highlights'
+          impactScore: 98,
+          category: 'Fights & Kills'
         },
         {
-          title: `Action Charnière : DWT vs ${opponentName} (${segments[1]?.clipTimestamp || ''})`,
-          description: `Séquence clé du match face à ${opponentName} portée par ${dwtRosterNames[1] || dwtRosterNames[0]}.`,
+          title: `Fights Intensifs & Multi-Kills : DWT vs ${opponentName}`,
+          description: `Séquences d'affrontements rapprochés, multi-kills et duels gagnés face à ${opponentName} menés par ${dwtRosterNames[1] || dwtRosterNames[0]}.`,
           player: dwtRosterNames[1] || dwtRosterNames[0],
-          impactScore: 95,
-          category: 'Moment Clé'
+          impactScore: 96,
+          category: 'Multi-Kills & Duels'
         },
         {
-          title: `Séquence Finale & Clôture : DWT vs ${opponentName} (${(segments[2] || segments[1]).clipTimestamp})`,
-          description: `Dernières actions décisives de la rencontre face à ${opponentName} avec ${dwtRosterNames[2] || dwtRosterNames[0]}.`,
+          title: `Clutch, Kills Décisifs & Fin : DWT vs ${opponentName}`,
+          description: `Derniers fights critiques, éliminations décisives et clutchs finaux face à ${opponentName} avec ${dwtRosterNames[2] || dwtRosterNames[0]}.`,
           player: dwtRosterNames[2] || dwtRosterNames[0],
-          impactScore: 94,
-          category: 'Fin de Match'
+          impactScore: 95,
+          category: 'Clutch & Kills'
         }
       ];
     }
