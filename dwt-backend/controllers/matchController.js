@@ -177,7 +177,7 @@ const updateMatch = async (req, res, next) => {
       });
     }
 
-    const updateBody = { ...req.body };
+    const setFields = { ...req.body };
     const gameChanged =
       typeof req.body.game === 'string' &&
       req.body.game.trim().toLowerCase() !== (existingMatch.game || '').trim().toLowerCase();
@@ -186,24 +186,27 @@ const updateMatch = async (req, res, next) => {
       req.body.opponent.trim().toLowerCase() !== (existingMatch.opponent || '').trim().toLowerCase();
     const resetToUpcoming = req.body.status === 'upcoming' && existingMatch.status !== 'upcoming';
 
+    const mongoUpdate = { $set: setFields };
+
     // Si le match change de jeu/adversaire ou repasse à "À venir", purger l'ancienne analyse et anciens médias périmés
     if (gameChanged || opponentChanged || resetToUpcoming) {
-      updateBody.analysis = undefined;
-      updateBody.mvp = '';
-      updateBody.mvpVoting = { status: 'open', votes: [] };
+      delete setFields.analysis;
+      setFields.mvp = '';
+      setFields.mvpVoting = { status: 'open', votes: [] };
       if (!req.body.vodUrl) {
-        updateBody.vodUrl = '';
-        updateBody.vodGridfsFileId = '';
-        updateBody.vodFileSizeBytes = 0;
-        updateBody.isRecorded = false;
-        updateBody.recordingDuration = 0;
+        setFields.vodUrl = '';
+        setFields.vodGridfsFileId = '';
+        setFields.vodFileSizeBytes = 0;
+        setFields.isRecorded = false;
+        setFields.recordingDuration = 0;
       }
       if (req.body.broadcastMode === 'native' && !req.body.streamUrl) {
-        updateBody.streamUrl = '';
+        setFields.streamUrl = '';
       }
+      mongoUpdate.$unset = { analysis: 1 };
     }
 
-    const match = await Match.findByIdAndUpdate(req.params.id, updateBody, {
+    const match = await Match.findByIdAndUpdate(req.params.id, mongoUpdate, {
       returnDocument: 'after',
       runValidators: true
     });
@@ -1563,7 +1566,8 @@ const startLiveMatchStream = async (req, res, next) => {
     match.isRecorded = true;
     match.mvp = '';
     match.mvpVoting = { status: 'open', votes: [] };
-    match.analysis = undefined;
+    match.set('analysis', undefined);
+    match.markModified('analysis');
     await match.save();
     try {
       await syncMatchHighlightsToCollection(match);
