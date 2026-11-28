@@ -30,6 +30,7 @@ import { SOCIAL_LINKS } from '../config/socialLinks';
 import { parseMediaFragmentBounds } from './VideoPlayerModal';
 import { useBroadcast } from '../context/BroadcastContext';
 import { useAuth } from '../context/AuthContext';
+import { getGameStatLabels } from '../utils/gameStatsLabels';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayerGamertag = '' }) => {
   const broadcast = useBroadcast();
@@ -67,6 +68,8 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
         setAnalysisData(match.analysis);
         setSelectedHighlight(null);
       } else {
+        setAnalysisData(null);
+        setSelectedHighlight(null);
         setLoadingAnalysis(true);
         API.get(`/matches/${match._id}/analysis`)
           .then((res) => {
@@ -99,7 +102,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
       document.body.style.overflow = '';
       document.documentElement.style.overflow = '';
     };
-  }, [isOpen, match?._id]);
+  }, [isOpen, match?._id, match?.analysis?.analyzedAt]);
 
   // Attacher directement le flux MediaStream local sans latence lorsque l'admin diffuse ce match en direct
   const isLocalActiveStream = Boolean(
@@ -259,8 +262,13 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
     );
   };
 
-  // Déterminer la source vidéo active (Highlight sélectionné ou Flux Principal)
-  const currentVideoSource = selectedHighlight ? selectedHighlight.videoUrl : (match.vodUrl || match.streamUrl);
+  // Déterminer la source vidéo active (Highlight sélectionné, Stream Live en cours, ou VOD Replay complet)
+  const currentVideoSource = selectedHighlight
+    ? selectedHighlight.videoUrl
+    : isLive
+    ? (match.streamUrl || match.vodUrl)
+    : (match.vodUrl || match.streamUrl);
+  const statLabels = getGameStatLabels(match.game);
   const isNativeVideo = isNativeVideoUrl(currentVideoSource);
   const streamEmbed = !isNativeVideo ? getEmbedStreamUrl(currentVideoSource, match.game, isLive) : null;
   const activeClipBounds = selectedHighlight
@@ -1023,37 +1031,39 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(95px, 1fr))', gap: '8px', textAlign: 'center' }}>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>K / D / A</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.kdaLabel}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
                       {personalPlayerStat.kills}/{personalPlayerStat.deaths}/{personalPlayerStat.assists}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>RATIO K/D</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.ratioLabel}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#22c55e', fontFamily: '"Orbitron", monospace' }}>
-                      {(personalPlayerStat.kills / Math.max(personalPlayerStat.deaths, 1)).toFixed(2)}
+                      {statLabels.useRatioFromFirstBloods
+                        ? personalPlayerStat.firstBloods ?? 0
+                        : (personalPlayerStat.kills / Math.max(personalPlayerStat.deaths, 1)).toFixed(2)}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>NOTE / RATING</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.ratingLabel}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#facc15', fontFamily: '"Orbitron", monospace' }}>
                       {personalPlayerStat.rating}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>ACS</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.col4Label}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff', fontFamily: '"Orbitron", monospace' }}>
                       {personalPlayerStat.acs}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>ADR</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.col5Label}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#cbd5e1', fontFamily: '"Orbitron", monospace' }}>
                       {personalPlayerStat.adr}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(0,0,0,0.4)', borderRadius: '8px', padding: '8px 6px' }}>
-                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700' }}>HS% / PRÉC.</div>
+                    <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>{statLabels.col6Label}</div>
                     <div style={{ fontSize: '14px', fontWeight: '900', color: '#38bdf8', fontFamily: '"Orbitron", monospace' }}>
                       {personalPlayerStat.headshotPct}%
                     </div>
@@ -1577,25 +1587,27 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
 
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', textAlign: 'center', fontSize: '10px' }}>
                         <div>
-                          <div style={{ color: '#64748b' }}>K/D/A</div>
+                          <div style={{ color: '#64748b' }}>{statLabels.kdaLabel}</div>
                           <div style={{ color: '#fff', fontWeight: '700' }}>{player.kills}/{player.deaths}/{player.assists}</div>
                         </div>
                         <div>
-                          <div style={{ color: '#64748b' }}>Ratio</div>
+                          <div style={{ color: '#64748b' }}>{statLabels.ratioLabel}</div>
                           <div style={{ color: player.kills >= player.deaths ? '#22c55e' : '#f87171', fontWeight: '700' }}>
-                            {(player.kills / Math.max(player.deaths, 1)).toFixed(2)}
+                            {statLabels.useRatioFromFirstBloods
+                              ? player.firstBloods ?? 0
+                              : (player.kills / Math.max(player.deaths, 1)).toFixed(2)}
                           </div>
                         </div>
                         <div>
-                          <div style={{ color: '#64748b' }}>ACS</div>
+                          <div style={{ color: '#64748b' }}>{statLabels.col4Label}</div>
                           <div style={{ color: '#facc15', fontWeight: '700' }}>{player.acs}</div>
                         </div>
                         <div>
-                          <div style={{ color: '#64748b' }}>ADR</div>
+                          <div style={{ color: '#64748b' }}>{statLabels.col5Label}</div>
                           <div style={{ color: '#cbd5e1', fontWeight: '700' }}>{player.adr}</div>
                         </div>
                         <div>
-                          <div style={{ color: '#64748b' }}>HS%</div>
+                          <div style={{ color: '#64748b' }}>{statLabels.col6Label}</div>
                           <div style={{ color: '#38bdf8', fontWeight: '700' }}>{player.headshotPct}%</div>
                         </div>
                       </div>

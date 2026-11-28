@@ -43,6 +43,11 @@ const NativeBroadcasterModal = ({
   const elapsedTime = broadcast?.elapsedTime || 0;
   const useMic = broadcast?.useMic ?? true;
 
+  // Réinitialiser l'aperçu upload local lors du changement de match
+  useEffect(() => {
+    setUploadedVideoUrl('');
+  }, [match?._id]);
+
   // Attacher le flux vidéo existant dès l'ouverture (y compris après retour depuis une autre page)
   useEffect(() => {
     if (isOpen && screenVideoRef.current && broadcast?.attachPreviewVideo) {
@@ -313,17 +318,28 @@ const NativeBroadcasterModal = ({
                     MONITEUR DE DIFFUSION EN ATTENTE
                   </div>
                   <p style={{ color: '#94a3b8', fontSize: '12px', maxWidth: '460px', lineHeight: 1.5, marginBottom: '16px' }}>
-                    Cliquez sur « Démarrer la Capture », puis choisissez votre fenêtre de jeu ou votre écran. Une fois le live lancé, vous pouvez naviguer librement sur tout le site en mode visiteur.
+                    Cliquez ci-dessous pour capturer votre écran / jeu : le direct démarre automatiquement, le match est enregistré sur nos serveurs et les résumés highlights sont créés à la fin.
                   </p>
-                  <button
-                    type="button"
-                    className="btn-rejoindre"
-                    onClick={() => broadcast?.startCapture(match)}
-                    style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 22px', fontSize: '13px', cursor: 'pointer' }}
-                  >
-                    <Play size={16} fill="#fff" />
-                    <span>Démarrer la Capture d'Écran / Jeu</span>
-                  </button>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn-rejoindre"
+                      onClick={() => broadcast?.captureAndGoLive(match)}
+                      style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 22px', fontSize: '13px', cursor: 'pointer' }}
+                    >
+                      <Radio size={16} />
+                      <span>Capturer & Lancer le Direct Immédiatement</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondaire"
+                      onClick={() => broadcast?.startCapture(match)}
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 16px', fontSize: '12px', cursor: 'pointer' }}
+                    >
+                      <Play size={14} />
+                      <span>Test Capture Uniquement</span>
+                    </button>
+                  </div>
                 </div>
               )}
 

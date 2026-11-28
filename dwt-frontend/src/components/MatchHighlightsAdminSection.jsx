@@ -21,7 +21,9 @@ import {
   Search,
   Award,
   CheckCircle2,
-  Check
+  Check,
+  Download,
+  Star
 } from 'lucide-react';
 import API from '../services/api';
 import { SOCIAL_LINKS } from '../config/socialLinks';
@@ -29,6 +31,7 @@ import LiveMatchModal from './LiveMatchModal';
 import { useBroadcast } from '../context/BroadcastContext';
 import { getCleanEmbedUrl, parseMediaFragmentBounds } from './VideoPlayerModal';
 import { getImageUrl } from '../utils/imageUrl';
+import { getGameStatLabels } from '../utils/gameStatsLabels';
 
 const isNativeMediaUrl = (url = '') => {
   const clean = (url || '').trim().toLowerCase();
@@ -215,17 +218,19 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
     }
   };
 
-  // Auto-génération si le match sélectionné n'a pas encore de highlights
+  // Auto-génération uniquement si le match est terminé ou enregistré sans résumés créés
   useEffect(() => {
     if (!currentMatch?._id) return;
     const matchId = currentMatch._id;
     const hasHighlights = Array.isArray(currentMatch.analysis?.highlights) && currentMatch.analysis.highlights.length > 0;
+    const hasRealRecording = currentMatch.isRecorded && isNativeMediaUrl(currentMatch.vodUrl || currentMatch.streamUrl);
+    const shouldAutoGenerate = currentMatch.status === 'finished' || hasRealRecording;
 
-    if (!hasHighlights && !analyzingMatchId && !autoAnalyzedRef.current[matchId]) {
+    if (shouldAutoGenerate && !hasHighlights && !analyzingMatchId && !autoAnalyzedRef.current[matchId]) {
       autoAnalyzedRef.current[matchId] = true;
       handleRunAnalysis(matchId, currentMatch.recordingDuration || 900, 3);
     }
-  }, [selectedMatchId, currentMatch?._id]);
+  }, [selectedMatchId, currentMatch?._id, currentMatch?.status]);
 
   // Terminer le vote MVP (Joueurs + Visionnages) et afficher le MVP officiel
   const handleCloseMvpVote = async (matchId) => {
@@ -1182,7 +1187,9 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '16px' }}>
-            {highlightsList.map((hl, index) => {
+            {(() => {
+              const bestImpact = Math.max(...highlightsList.map((item) => Number(item.impactScore || 0)), 0);
+              return highlightsList.map((hl, index) => {
               const isPublishing = publishingHighlightId === hl.highlightId;
               const isPlayingPreview = activeVideoHighlightId === hl.highlightId;
               const videoSrc = hl.videoUrl || currentMatch?.vodUrl || currentMatch?.streamUrl || '';
@@ -1190,13 +1197,14 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
               const embedSrc = !nativeVideo ? getCleanEmbedUrl(videoSrc) : '';
               const bounds = parseMediaFragmentBounds(videoSrc, hl.startSeconds, hl.endSeconds);
               const targets = getTargetsForHighlight(hl);
+              const isBestRecommended = bestImpact > 0 && Number(hl.impactScore || 0) === bestImpact && index === highlightsList.findIndex((x) => Number(x.impactScore || 0) === bestImpact);
 
               return (
                 <div
                   key={hl.highlightId || index}
                   style={{
                     background: '#090d16',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    border: isBestRecommended ? '1px solid rgba(250, 204, 21, 0.45)' : '1px solid rgba(255, 255, 255, 0.1)',
                     borderRadius: '12px',
                     padding: '16px',
                     display: 'flex',
@@ -1207,10 +1215,18 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                   }}
                 >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                      <span style={{ background: '#e60000', color: '#fff', fontSize: '10px', fontWeight: '900', padding: '3px 8px', borderRadius: '4px', fontFamily: '"Orbitron", sans-serif' }}>
-                        HIGHLIGHT #{index + 1}
-                      </span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ background: '#e60000', color: '#fff', fontSize: '10px', fontWeight: '900', padding: '3px 8px', borderRadius: '4px', fontFamily: '"Orbitron", sans-serif' }}>
+                          RÉSUMÉ #{index + 1}
+                        </span>
+                        {isBestRecommended && (
+                          <span style={{ background: 'rgba(250,204,21,0.18)', border: '1px solid rgba(250,204,21,0.45)', color: '#facc15', fontSize: '9px', fontWeight: '900', padding: '2px 6px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                            <Star size={10} fill="#facc15" />
+                            MEILLEUR CHOIX
+                          </span>
+                        )}
+                      </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontSize: '10px', background: 'rgba(230,0,0,0.15)', color: '#ff4d4d', padding: '2px 6px', borderRadius: '4px', fontWeight: '800' }}>
@@ -1279,27 +1295,51 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     </p>
 
                     {videoSrc && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveVideoHighlightId(isPlayingPreview ? null : hl.highlightId)}
-                        style={{
-                          marginTop: '10px',
-                          background: 'rgba(56,189,248,0.1)',
-                          border: '1px solid rgba(56,189,248,0.3)',
-                          color: '#38bdf8',
-                          fontSize: '11px',
-                          fontWeight: '700',
-                          padding: '5px 10px',
-                          borderRadius: '6px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <Play size={11} />
-                        <span>{isPlayingPreview ? 'Masquer l\'extrait' : `Lire cet extrait (${hl.duration || '05:00'})`}</span>
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setActiveVideoHighlightId(isPlayingPreview ? null : hl.highlightId)}
+                          style={{
+                            background: 'rgba(56,189,248,0.1)',
+                            border: '1px solid rgba(56,189,248,0.3)',
+                            color: '#38bdf8',
+                            fontSize: '11px',
+                            fontWeight: '700',
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px'
+                          }}
+                        >
+                          <Play size={11} />
+                          <span>{isPlayingPreview ? 'Masquer l\'extrait' : `Lire cet extrait (${hl.duration || '05:00'})`}</span>
+                        </button>
+
+                        {nativeVideo && (
+                          <a
+                            href={getImageUrl(videoSrc.split('#')[0])}
+                            download={`highlight-${index + 1}-${currentMatch?.opponent || 'match'}.mp4`}
+                            style={{
+                              background: 'rgba(255,255,255,0.06)',
+                              border: '1px solid rgba(255,255,255,0.15)',
+                              color: '#cbd5e1',
+                              fontSize: '11px',
+                              fontWeight: '700',
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              textDecoration: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                          >
+                            <Download size={11} />
+                            <span>Exporter MP4</span>
+                          </a>
+                        )}
+                      </div>
                     )}
 
                     {/* Statuts déjà publiés */}
@@ -1477,18 +1517,26 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
         )}
       </div>
 
-      {/* STATISTIQUES DES JOUEURS DU MATCH */}
-      {playerStatsList.length > 0 && currentMatch && (
+      {/* STATISTIQUES DES JOUEURS DU MATCH (ADAPTÉES AU JEU) */}
+      {playerStatsList.length > 0 && currentMatch && (() => {
+        const gameStatsMeta = getGameStatLabels(currentMatch.game);
+        return (
         <div className="dash-card" style={{ padding: '20px' }}>
-          <div style={{ marginBottom: '12px' }}>
+          <div style={{ marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <span className="dash-card-title">
-              STATISTIQUES DES JOUEURS ({playerStatsList.length} JOUEURS)
+              ANALYSE & STATISTIQUES {currentMatch.game?.toUpperCase()} ({playerStatsList.length} JOUEURS)
             </span>
+            {currentMatch.analysis?.summary && (
+              <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                {currentMatch.analysis.summary}
+              </span>
+            )}
           </div>
 
           <div style={{ overflowX: 'auto' }}>
@@ -1497,9 +1545,13 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                 <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#64748b', textTransform: 'uppercase', fontSize: '10px' }}>
                   <th style={{ padding: '8px 12px' }}>Joueur</th>
                   <th style={{ padding: '8px 12px' }}>Équipe</th>
-                  <th style={{ padding: '8px 12px' }}>Rôle / Poste</th>
-                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>Actions Match</th>
-                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>Note Match</th>
+                  <th style={{ padding: '8px 12px' }}>{gameStatsMeta.roleLabel}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.kdaLabel}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.ratioLabel}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.col4Label}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.col5Label}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.col6Label}</th>
+                  <th style={{ padding: '8px 12px', textAlign: 'center' }}>{gameStatsMeta.ratingLabel}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1528,6 +1580,20 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
                     <td style={{ padding: '9px 12px', textAlign: 'center', color: '#fff', fontWeight: '700' }}>
                       {p.kills || 0} / {p.deaths || 0} / {p.assists || 0}
                     </td>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#22c55e', fontWeight: '700' }}>
+                      {gameStatsMeta.useRatioFromFirstBloods
+                        ? p.firstBloods ?? 0
+                        : ((p.kills || 0) / Math.max(p.deaths || 0, 1)).toFixed(2)}
+                    </td>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#cbd5e1', fontWeight: '700' }}>
+                      {p.acs ?? 0}
+                    </td>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#cbd5e1', fontWeight: '700' }}>
+                      {p.adr ?? 0}
+                    </td>
+                    <td style={{ padding: '9px 12px', textAlign: 'center', color: '#38bdf8', fontWeight: '700' }}>
+                      {p.headshotPct ?? 0}%
+                    </td>
                     <td style={{ padding: '9px 12px', textAlign: 'center', color: '#facc15', fontWeight: '800' }}>
                       {p.rating ? `${p.rating}/10` : '-'}
                     </td>
@@ -1537,7 +1603,8 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

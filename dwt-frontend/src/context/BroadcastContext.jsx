@@ -21,6 +21,7 @@ export const BroadcastProvider = ({ children }) => {
   const recordedChunksRef = useRef([]);
   const chunksStreamedBytesRef = useRef(0);
   const chunkErrorsRef = useRef(0);
+  const pendingChunkUploadsRef = useRef([]);
   const activeMatchRef = useRef(null);
   const isBroadcastingRef = useRef(false);
   const timerRef = useRef(null);
@@ -162,6 +163,11 @@ export const BroadcastProvider = ({ children }) => {
 
     stopCapture();
 
+    if (pendingChunkUploadsRef.current.length > 0) {
+      await Promise.allSettled(pendingChunkUploadsRef.current);
+      pendingChunkUploadsRef.current = [];
+    }
+
     const chunks = recordedChunksRef.current;
     const streamedBytes = chunksStreamedBytesRef.current;
 
@@ -236,20 +242,22 @@ export const BroadcastProvider = ({ children }) => {
     }
   };
 
-  const startLiveBroadcast = async (matchObj = null) => {
+  const startLiveBroadcast = async (matchObj = null, overrideStream = null) => {
     const targetMatch = matchObj || activeMatchRef.current || activeMatch;
     if (!targetMatch?._id) return;
     syncActiveMatch(targetMatch);
 
-    if (!mediaStreamRef.current) {
-      const stream = await startCapture(targetMatch);
-      if (!stream) return;
+    let activeStream = overrideStream || mediaStreamRef.current;
+    if (!activeStream) {
+      activeStream = await startCapture(targetMatch);
+      if (!activeStream) return;
     }
 
     try {
       recordedChunksRef.current = [];
       chunksStreamedBytesRef.current = 0;
       chunkErrorsRef.current = 0;
+      pendingChunkUploadsRef.current = [];
       setElapsedTime(0);
 
       const liveStartRes = await API.post(`/matches/${targetMatch._id}/live-start`);
@@ -262,7 +270,7 @@ export const BroadcastProvider = ({ children }) => {
         options.mimeType = 'video/webm';
       }
 
-      const recorder = new MediaRecorder(mediaStreamRef.current, options);
+      const recorder = new MediaRecorder(activeStream, options);
       mediaRecorderRef.current = recorder;
 
       const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`dwt_match_stream_${targetMatch._id}`) : null;
@@ -276,7 +284,7 @@ export const BroadcastProvider = ({ children }) => {
 
           const chunkFd = new FormData();
           chunkFd.append('chunk', event.data, 'chunk.webm');
-          API.post(`/matches/${targetMatch._id}/live-chunk`, chunkFd, {
+          const reqPromise = API.post(`/matches/${targetMatch._id}/live-chunk`, chunkFd, {
             headers: { 'Content-Type': 'multipart/form-data' }
           })
             .then(() => {
@@ -285,6 +293,7 @@ export const BroadcastProvider = ({ children }) => {
             .catch(() => {
               chunkErrorsRef.current += 1;
             });
+          pendingChunkUploadsRef.current.push(reqPromise);
 
           if (bc) {
             event.data.arrayBuffer().then((buf) => {
@@ -296,11 +305,18 @@ export const BroadcastProvider = ({ children }) => {
 
       recorder.start(2000);
       syncIsBroadcasting(true);
-      notifyStatus('Match publié EN DIRECT ! Vous pouvez maintenant visiter n\'importe quelle page du site sans couper le stream.', 'success');
+      notifyStatus('Match publié EN DIRECT et enregistrement démarré ! Vous pouvez visiter le site sans couper le stream.', 'success');
       window.dispatchEvent(new Event('dwt_matches_updated'));
     } catch (err) {
       console.error('Erreur démarrage recorder :', err);
       notifyStatus(err.response?.data?.message || 'Erreur lors du démarrage du stream direct', 'error');
+    }
+  };
+
+  const captureAndGoLive = async (matchObj = null) => {
+    const stream = await startCapture(matchObj);
+    if (stream) {
+      await startLiveBroadcast(matchObj, stream);
     }
   };
 
@@ -337,6 +353,7 @@ export const BroadcastProvider = ({ children }) => {
         startCapture,
         stopCapture,
         startLiveBroadcast,
+        captureAndGoLive,
         stopBroadcastAndSave
       }}
     >

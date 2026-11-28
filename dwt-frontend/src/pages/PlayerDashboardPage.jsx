@@ -50,6 +50,7 @@ import { WolfLogo } from '../components/WolfLogo';
 import { CyberToast } from '../components/CyberToast';
 import LiveMatchModal from '../components/LiveMatchModal';
 import API from '../services/api';
+import { getGameStatLabels } from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 
 const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab = 'Mon Profil' }) => {
@@ -1223,14 +1224,17 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               {m.tournamentName || 'DWT Championship'} • {new Date(m.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                             </div>
 
-                            {myStat && (
+                            {myStat && (() => {
+                              const gMeta = getGameStatLabels(m.game);
+                              return (
                               <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '8px', fontSize: '11px', color: '#cbd5e1' }}>
-                                <span>Poste : <strong style={{ color: '#38bdf8' }}>{myStat.agentOrChampion}</strong></span>
-                                <span>K/D/A : <strong style={{ color: '#fff' }}>{myStat.kills}/{myStat.deaths}/{myStat.assists}</strong></span>
-                                <span>Note : <strong style={{ color: '#facc15' }}>{myStat.rating}</strong></span>
-                                <span>ACS : <strong style={{ color: '#22c55e' }}>{myStat.acs}</strong></span>
+                                <span>{gMeta.roleLabel} : <strong style={{ color: '#38bdf8' }}>{myStat.agentOrChampion}</strong></span>
+                                <span>{gMeta.kdaLabel} : <strong style={{ color: '#fff' }}>{myStat.kills}/{myStat.deaths}/{myStat.assists}</strong></span>
+                                <span>{gMeta.ratingLabel} : <strong style={{ color: '#facc15' }}>{myStat.rating}</strong></span>
+                                <span>{gMeta.col4Label} : <strong style={{ color: '#22c55e' }}>{myStat.acs}</strong></span>
                               </div>
-                            )}
+                              );
+                            })()}
                           </div>
 
                           <button
@@ -1969,15 +1973,18 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 {isFinished && ` • Score Final : ${m.scoreDWT} - ${m.scoreOpponent}`}
                               </div>
 
-                              {isFinished && myStatInMatch && (
+                              {isFinished && myStatInMatch && (() => {
+                                const gMeta = getGameStatLabels(m.game);
+                                return (
                                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '6px', padding: '6px 10px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '11px', color: '#cbd5e1' }}>
                                   <span>Mes Stats ({myStatInMatch.agentOrChampion}) :</span>
-                                  <span>K/D/A <strong style={{ color: '#fff' }}>{myStatInMatch.kills}/{myStatInMatch.deaths}/{myStatInMatch.assists}</strong></span>
-                                  <span>Rating <strong style={{ color: '#facc15' }}>{myStatInMatch.rating}</strong></span>
-                                  <span>ACS <strong style={{ color: '#22c55e' }}>{myStatInMatch.acs}</strong></span>
+                                  <span>{gMeta.kdaLabel} <strong style={{ color: '#fff' }}>{myStatInMatch.kills}/{myStatInMatch.deaths}/{myStatInMatch.assists}</strong></span>
+                                  <span>{gMeta.ratingLabel} <strong style={{ color: '#facc15' }}>{myStatInMatch.rating}</strong></span>
+                                  <span>{gMeta.col4Label} <strong style={{ color: '#22c55e' }}>{myStatInMatch.acs}</strong></span>
                                   {myStatInMatch.mvpBadge && <strong style={{ color: '#ff4d4d' }}>MVP</strong>}
                                 </div>
-                              )}
+                                );
+                              })()}
 
                               {isMyGame && !isFinished && (
                                 <div style={{ fontSize: '11px', color: '#4ade80', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>

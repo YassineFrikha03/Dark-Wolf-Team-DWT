@@ -169,16 +169,51 @@ const notifyMatchParticipantsOnFinish = async (match) => {
 // @access  Privé (Admin/Staff)
 const updateMatch = async (req, res, next) => {
   try {
-    const match = await Match.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true
-    });
-
-    if (!match) {
+    const existingMatch = await Match.findById(req.params.id);
+    if (!existingMatch) {
       return res.status(404).json({
         success: false,
         message: 'Match introuvable'
       });
+    }
+
+    const updateBody = { ...req.body };
+    const gameChanged =
+      typeof req.body.game === 'string' &&
+      req.body.game.trim().toLowerCase() !== (existingMatch.game || '').trim().toLowerCase();
+    const opponentChanged =
+      typeof req.body.opponent === 'string' &&
+      req.body.opponent.trim().toLowerCase() !== (existingMatch.opponent || '').trim().toLowerCase();
+    const resetToUpcoming = req.body.status === 'upcoming' && existingMatch.status !== 'upcoming';
+
+    // Si le match change de jeu/adversaire ou repasse à "À venir", purger l'ancienne analyse et anciens médias périmés
+    if (gameChanged || opponentChanged || resetToUpcoming) {
+      updateBody.analysis = undefined;
+      updateBody.mvp = '';
+      updateBody.mvpVoting = { status: 'open', votes: [] };
+      if (!req.body.vodUrl) {
+        updateBody.vodUrl = '';
+        updateBody.vodGridfsFileId = '';
+        updateBody.vodFileSizeBytes = 0;
+        updateBody.isRecorded = false;
+        updateBody.recordingDuration = 0;
+      }
+      if (req.body.broadcastMode === 'native' && !req.body.streamUrl) {
+        updateBody.streamUrl = '';
+      }
+    }
+
+    const match = await Match.findByIdAndUpdate(req.params.id, updateBody, {
+      returnDocument: 'after',
+      runValidators: true
+    });
+
+    if (gameChanged || opponentChanged || resetToUpcoming) {
+      try {
+        await syncMatchHighlightsToCollection(match);
+      } catch (syncErr) {
+        console.error('Erreur nettoyage highlights après modification match :', syncErr.message);
+      }
     }
 
     // Si le match vient d'être marqué comme terminé, récupérer l'enregistrement éventuel, générer les highlights et publier aux joueurs
@@ -322,6 +357,11 @@ const GAME_ANALYSIS_PRESETS = {
     agents: ['Aatrox (Top)', 'Lee Sin (Jungle)', 'Ahri (Mid)', 'Kai\'Sa (ADC)', 'Thresh (Support)', 'Viego', 'Syndra'],
     maps: ['Faille de l\'Invocateur - Manche 1', 'Faille de l\'Invocateur - Manche 2', 'Faille de l\'Invocateur - Manche 3']
   },
+  bloodstrike: {
+    type: 'br_fps',
+    agents: ['Ethan (Assaut)', 'EMT (Support)', 'Zero (Recon)', 'Hank (Défense)', 'Ran (Breacher)', 'Kaguya', 'Nova', 'Val'],
+    maps: ['Shutter Island - Manche 1', 'Deserted Valley - Manche 2', 'Skyline Beach - Manche 3']
+  },
   rocket: {
     type: 'rocket',
     agents: ['Striker / Aerial', 'Midfield Playmaker', 'Goalkeeper / Anchor'],
@@ -338,6 +378,9 @@ const getPresetForGame = (gameName = '') => {
   const g = (gameName || '').toLowerCase();
   if (g.includes('lol') || g.includes('league of legends') || g.includes('dota')) {
     return GAME_ANALYSIS_PRESETS.lol;
+  }
+  if (g.includes('blood') || g.includes('warzone') || g.includes('pubg') || g.includes('free fire') || g.includes('apex') || g.includes('fortnite')) {
+    return GAME_ANALYSIS_PRESETS.bloodstrike;
   }
   if (g.includes('rocket')) return GAME_ANALYSIS_PRESETS.rocket;
   if (g.includes('valorant')) return GAME_ANALYSIS_PRESETS.valorant;
@@ -684,6 +727,27 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
           title: `Teamfight décisif à l'Elder Dragon et push Nexus`,
           description: `Engagement parfait en 5v5 de ${dwtRosterNames[1] || mvpPlayerName} suivi d'un massacre collectif scellant la victoire.`,
           type: 'teamfight'
+        }
+      ];
+    } else if (preset.type === 'br_fps') {
+      keyEvents = [
+        {
+          time: 'Phase Initiale (Largage)',
+          title: `Ouverture de zone et premiers éliminations par ${mvpPlayerName}`,
+          description: `Atterrissage agressif de l'escouade DWT sécurisant le contrôle armé face à ${opponentName}.`,
+          type: 'first_blood'
+        },
+        {
+          time: 'Mid-Game (Rotation)',
+          title: `Nettoyage d'escouade (Squad Wipe) mené par ${dwtRosterNames[1] || mvpPlayerName}`,
+          description: `Coordination chirurgicale en combat rapproché et réanimation décisive sous pression.`,
+          type: 'squad_wipe'
+        },
+        {
+          time: 'Zone Finale',
+          title: `Clutch final et sécurisation du Top 1 face à ${opponentName}`,
+          description: `Positionnement optimal dans le dernier cercle de gaz scellant la manche pour la Dark Wolf Team.`,
+          type: 'clutch'
         }
       ];
     } else if (preset.type === 'rocket') {
@@ -1493,8 +1557,19 @@ const startLiveMatchStream = async (req, res, next) => {
     match.broadcastMode = 'native';
     match.streamUrl = `/uploads/${liveFileName}`;
     match.vodUrl = `/uploads/${liveFileName}`;
+    match.vodGridfsFileId = '';
+    match.vodFileSizeBytes = 0;
+    match.recordingDuration = 0;
     match.isRecorded = true;
+    match.mvp = '';
+    match.mvpVoting = { status: 'open', votes: [] };
+    match.analysis = undefined;
     await match.save();
+    try {
+      await syncMatchHighlightsToCollection(match);
+    } catch (syncErr) {
+      console.error('Erreur reset highlights au démarrage du live :', syncErr.message);
+    }
 
     res.status(200).json({
       success: true,
