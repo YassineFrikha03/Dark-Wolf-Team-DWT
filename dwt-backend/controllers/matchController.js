@@ -29,6 +29,9 @@ const {
 const liveStreamBuffers = new Map();
 const MAX_BUFFERED_LIVE_CHUNKS = 90;
 
+// Suivi en mémoire des membres connectés regardant un match en direct (diffuseur du site ou app externe)
+const liveMatchWatchers = new Map();
+
 // @desc    Obtenir tous les matchs avec filtres (statut, jeu)
 // @route   GET /api/matches
 // @access  Public
@@ -1045,13 +1048,70 @@ const generateMatchAnalysis = async (req, res, next) => {
   }
 };
 
-// @desc    Voter pour le MVP d'un match (joueurs et spectateurs / visionnages)
+// @desc    Enregistrer qu'un membre connecté regarde le match en direct (diffuseur du site ou app externe)
+// @route   POST /api/matches/:id/live-watch
+// @access  Privé (Membre connecté)
+const registerLiveMatchWatch = async (req, res, next) => {
+  try {
+    if (!req.user?._id) {
+      return res.status(401).json({
+        success: false,
+        message: 'Connectez-vous en tant que membre pour suivre le direct et voter.'
+      });
+    }
+
+    const match = await Match.findById(req.params.id).select('status broadcastMode streamUrl');
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: 'Match introuvable'
+      });
+    }
+
+    if (match.status !== 'live') {
+      return res.status(200).json({
+        success: true,
+        isLive: false,
+        watching: false,
+        message: 'Ce match n\'est actuellement pas en direct.'
+      });
+    }
+
+    const source = req.body?.source === 'external_app' ? 'external_app' : 'native';
+    const matchKey = String(match._id);
+    if (!liveMatchWatchers.has(matchKey)) {
+      liveMatchWatchers.set(matchKey, new Map());
+    }
+    liveMatchWatchers.get(matchKey).set(String(req.user._id), {
+      source,
+      watchedAt: Date.now()
+    });
+
+    return res.status(200).json({
+      success: true,
+      isLive: true,
+      watching: true,
+      source
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Voter pour le MVP d'un match (membres regardant le live sur site/app externe, ou joueurs du match ; auto-vote interdit)
 // @route   POST /api/matches/:id/mvp-vote
-// @access  Public / OptionalAuth
+// @access  Privé (Membres connectés & Joueurs participants)
 const voteMatchMvp = async (req, res, next) => {
   try {
-    const { candidateGamertag, voterId: clientVoterId, voterName: clientVoterName } = req.body;
-    if (!candidateGamertag || !candidateGamertag.trim()) {
+    if (!req.user?._id) {
+      return res.status(401).json({
+        success: false,
+        message: 'Seuls les membres connectés regardant le match en direct ou les joueurs participants peuvent voter.'
+      });
+    }
+
+    const candidateClean = String(req.body?.candidateGamertag || '').trim();
+    if (!candidateClean) {
       return res.status(400).json({
         success: false,
         message: 'Le nom du joueur candidat est requis pour voter'
@@ -1073,26 +1133,98 @@ const voteMatchMvp = async (req, res, next) => {
       });
     }
 
+    if (match.status === 'upcoming') {
+      return res.status(400).json({
+        success: false,
+        message: 'Le match n\'a pas encore commencé : le vote MVP ouvre uniquement pendant le direct.'
+      });
+    }
+
+    // Construire tous les pseudonymes / identités du membre connecté pour contrôle participant et blocage auto-vote
+    const rawUserAliases = [req.user.gamertag, req.user.name]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    const aliasRegexes = rawUserAliases.map((a) => new RegExp(`^${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'));
+    if (aliasRegexes.length > 0) {
+      const linkedPlayers = await Player.find({
+        $or: [{ gamertag: { $in: aliasRegexes } }, { realName: { $in: aliasRegexes } }]
+      }).select('gamertag realName').lean();
+      linkedPlayers.forEach((lp) => {
+        if (lp.gamertag) rawUserAliases.push(lp.gamertag.trim());
+        if (lp.realName) rawUserAliases.push(lp.realName.trim());
+      });
+    }
+    const userAliasesLower = new Set(rawUserAliases.map((a) => a.toLowerCase()));
+
+    // Liste officielle des joueurs DWT ayant disputé ou alignés sur ce match
+    const dwtCandidates = [];
+    const seenCand = new Set();
+    const pushCandidate = (name) => {
+      const clean = String(name || '').trim();
+      const lower = clean.toLowerCase();
+      if (clean && !seenCand.has(lower)) {
+        seenCand.add(lower);
+        dwtCandidates.push(clean);
+      }
+    };
+    (match.analysis?.playerStats || []).filter((p) => p.team === 'DWT').forEach((p) => pushCandidate(p.gamertag));
+    (match.confirmedPlayers || []).forEach((name) => pushCandidate(name));
+
+    const didUserPlayMatch = [...userAliasesLower].some((alias) => seenCand.has(alias));
+    const watcherEntry = liveMatchWatchers.get(String(match._id))?.get(String(req.user._id));
+    const isWatchingLiveMember = match.status === 'live' && Boolean(watcherEntry);
+
+    if (!didUserPlayMatch) {
+      if (match.status !== 'live') {
+        return res.status(403).json({
+          success: false,
+          message: 'Vote refusé : hors direct, seuls les joueurs ayant disputé ce match peuvent voter. Les membres votent uniquement pendant le match live.'
+        });
+      }
+      if (!isWatchingLiveMember) {
+        return res.status(403).json({
+          success: false,
+          message: 'Regardez d\'abord le match en direct (sur notre diffuseur du site ou dans l\'application externe) pour voter MVP.'
+        });
+      }
+    }
+
+    // Règle stricte : interdiction absolue de voter pour soi-même
+    const candidateLower = candidateClean.toLowerCase();
+    if (userAliasesLower.has(candidateLower)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Vote refusé : il est interdit de voter pour vous-même.'
+      });
+    }
+
+    if (dwtCandidates.length > 0 && !seenCand.has(candidateLower)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ce joueur ne fait pas partie des participants DWT éligibles pour ce match.'
+      });
+    }
+
     if (!match.mvpVoting) {
       match.mvpVoting = { status: 'open', votes: [] };
     }
 
-    const isPlayerUser = req.user && ['player', 'admin', 'moderator'].includes(req.user.role);
-    const voterType = isPlayerUser ? 'player' : 'viewer';
-    const voterId = req.user?._id?.toString() || clientVoterId || `anon_${req.ip}`;
-    const voterName = req.user?.gamertag || req.user?.name || clientVoterName || 'Spectateur';
+    const voterType = didUserPlayMatch ? 'player' : 'viewer';
+    const voterId = String(req.user._id);
+    const voterName = req.user.gamertag || req.user.name || 'Membre DWT';
 
-    // Mettre à jour le vote si ce votant a déjà voté, sinon l'ajouter
+    // Mettre à jour le vote si ce membre/joueur a déjà voté, sinon l'ajouter
     const existingVoteIdx = match.mvpVoting.votes.findIndex((v) => v.voterId === voterId);
     if (existingVoteIdx !== -1) {
-      match.mvpVoting.votes[existingVoteIdx].candidateGamertag = candidateGamertag.trim();
+      match.mvpVoting.votes[existingVoteIdx].candidateGamertag = candidateClean;
+      match.mvpVoting.votes[existingVoteIdx].voterType = voterType;
       match.mvpVoting.votes[existingVoteIdx].votedAt = new Date();
     } else {
       match.mvpVoting.votes.push({
         voterId,
         voterName,
         voterType,
-        candidateGamertag: candidateGamertag.trim(),
+        candidateGamertag: candidateClean,
         votedAt: new Date()
       });
     }
@@ -1107,7 +1239,7 @@ const voteMatchMvp = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: `Vote enregistré pour ${candidateGamertag.trim()}`,
+      message: `Vote MVP enregistré pour ${candidateClean}`,
       mvpVoting: match.mvpVoting,
       match
     });
@@ -1822,6 +1954,7 @@ module.exports = {
   updateHighlight,
   deleteHighlight,
   voteMatchMvp,
+  registerLiveMatchWatch,
   closeMatchMvpVote,
   startLiveMatchStream,
   appendLiveMatchChunk,

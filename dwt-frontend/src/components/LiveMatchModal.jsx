@@ -55,12 +55,40 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   const [votingMvp, setVotingMvp] = useState(false);
   const [votedCandidate, setVotedCandidate] = useState('');
   const [voteFeedback, setVoteFeedback] = useState('');
+  const [voteError, setVoteError] = useState('');
+  const [isWatchingLiveVerified, setIsWatchingLiveVerified] = useState(false);
 
   useEffect(() => {
     setMvpVotingData(match?.mvpVoting || { status: 'open', votes: [] });
     setFinalMvpName(match?.mvp || '');
     setUseMseLive(true);
-  }, [match?._id, match?.mvpVoting, match?.mvp, isOpen]);
+    setVoteFeedback('');
+    setVoteError('');
+    const existingVote = authUser?._id
+      ? (match?.mvpVoting?.votes || []).find((v) => v.voterId === String(authUser._id))
+      : null;
+    setVotedCandidate(existingVote?.candidateGamertag || '');
+  }, [match?._id, match?.mvpVoting, match?.mvp, isOpen, authUser?._id]);
+
+  // Enregistrer automatiquement qu'un membre connecté regarde le match en direct (diffuseur du site ou app externe)
+  useEffect(() => {
+    const matchIsLiveNow = Boolean(match?.status === 'live' || match?.isLive);
+    if (!isOpen || !match?._id || !matchIsLiveNow || !authUser?._id) {
+      setIsWatchingLiveVerified(false);
+      return;
+    }
+    const watchSource =
+      match?.broadcastMode === 'external' ||
+      ((match?.streamUrl || '').trim() && !(match?.streamUrl || '').includes('/uploads/'))
+        ? 'external_app'
+        : 'native';
+
+    API.post(`/matches/${match._id}/live-watch`, { source: watchSource })
+      .then((res) => {
+        if (res.data?.watching) setIsWatchingLiveVerified(true);
+      })
+      .catch(() => {});
+  }, [isOpen, match?._id, match?.status, match?.isLive, match?.broadcastMode, match?.streamUrl, authUser?._id]);
 
   useEffect(() => {
     if (isOpen && match?._id) {
@@ -419,24 +447,58 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   const mvpVotesList = Array.isArray(mvpVotingData?.votes) ? mvpVotingData.votes : [];
   const totalMvpVotes = mvpVotesList.length;
 
+  const userIdentityAliases = [...new Set(
+    [currentPlayerGamertag, authUser?.gamertag, authUser?.name]
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean)
+  )];
+  const activeViewerTag = userIdentityAliases[0] || '';
+  const personalPlayerStat = userIdentityAliases.length > 0
+    ? (analysisData?.playerStats || []).find(
+        (p) => p.team === 'DWT' && userIdentityAliases.includes((p.gamertag || '').trim().toLowerCase())
+      )
+    : null;
+  const didViewerParticipate =
+    Boolean(personalPlayerStat) ||
+    userIdentityAliases.some((a) => (match.confirmedPlayers || []).some((g) => g?.trim().toLowerCase() === a));
+
+  const isAuthenticatedMember = Boolean(authUser?._id);
+  const canMemberVoteLive = isAuthenticatedMember && isLive;
+  const canParticipantVote = isAuthenticatedMember && didViewerParticipate && (isLive || isFinished);
+  const canVoteMvp = !isVoteClosed && (canMemberVoteLive || canParticipantVote);
+
+  const registerExternalWatchPresence = async () => {
+    if (!match?._id || !isLive || !isAuthenticatedMember) return;
+    try {
+      const res = await API.post(`/matches/${match._id}/live-watch`, { source: 'external_app' });
+      if (res.data?.watching) setIsWatchingLiveVerified(true);
+    } catch {}
+  };
+
   const handleCastMvpVote = async (candidateGamertag) => {
     if (!match?._id || isVoteClosed || votingMvp) return;
+    setVoteFeedback('');
+    setVoteError('');
+
+    if (!isAuthenticatedMember) {
+      setVoteError('Connectez-vous en tant que membre pour voter pendant le match en direct.');
+      return;
+    }
+    if (userIdentityAliases.includes(String(candidateGamertag || '').trim().toLowerCase())) {
+      setVoteError('Il est interdit de voter pour vous-même.');
+      return;
+    }
+
     try {
       setVotingMvp(true);
-      let viewerKey = '';
-      try {
-        viewerKey = localStorage.getItem('dwt_viewer_vote_id');
-        if (!viewerKey) {
-          viewerKey = `viewer_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-          localStorage.setItem('dwt_viewer_vote_id', viewerKey);
-        }
-      } catch {
-        viewerKey = `viewer_${Date.now()}`;
+      if (isLive && !isWatchingLiveVerified) {
+        const watchSource = isNativeVideo || isLocalActiveStream || shouldStreamRemoteLiveMse ? 'native' : 'external_app';
+        await API.post(`/matches/${match._id}/live-watch`, { source: watchSource }).catch(() => {});
+        setIsWatchingLiveVerified(true);
       }
 
       const res = await API.post(`/matches/${match._id}/mvp-vote`, {
-        candidateGamertag,
-        voterId: viewerKey
+        candidateGamertag
       });
 
       if (res.data?.mvpVoting) {
@@ -445,7 +507,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
       setVotedCandidate(candidateGamertag);
       setVoteFeedback(`Vote enregistré pour ${candidateGamertag}`);
     } catch (err) {
-      setVoteFeedback(err.response?.data?.message || 'Erreur lors du vote MVP');
+      setVoteError(err.response?.data?.message || 'Erreur lors du vote MVP');
     } finally {
       setVotingMvp(false);
     }
@@ -457,15 +519,6 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
   const highlightsList = analysisData?.highlights || [];
   const roundsOrMaps = analysisData?.roundsOrMaps || [];
   const keyEvents = analysisData?.keyEvents || [];
-  const activeViewerTag = (currentPlayerGamertag || authUser?.gamertag || authUser?.name || '').trim().toLowerCase();
-  const personalPlayerStat = activeViewerTag
-    ? (analysisData?.playerStats || []).find(
-        (p) => p.team === 'DWT' && p.gamertag?.trim().toLowerCase() === activeViewerTag
-      )
-    : null;
-  const didViewerParticipate =
-    Boolean(personalPlayerStat) ||
-    (activeViewerTag && (match.confirmedPlayers || []).some((g) => g?.trim().toLowerCase() === activeViewerTag));
 
   return (
     <div
@@ -1181,6 +1234,7 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                       href={match.streamUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={registerExternalWatchPresence}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1555,37 +1609,74 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                   </span>
                 </div>
 
-                <p style={{ fontSize: '11px', color: '#94a3b8', margin: '0 0 12px', lineHeight: 1.4 }}>
-                  Le MVP officiel sera affiché dès que le vote des joueurs et des visionnages sera terminé. Votez pour le meilleur joueur DWT :
+                <p style={{ fontSize: '11px', color: '#94a3b8', margin: '0 0 10px', lineHeight: 1.4 }}>
+                  Vote ouvert uniquement aux membres regardant le match en direct (diffuseur du site ou app externe) et aux joueurs ayant joué la partie. L'auto-vote est interdit.
                 </p>
+
+                {!isAuthenticatedMember ? (
+                  <div style={{ marginBottom: '10px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(230,0,0,0.12)', border: '1px solid rgba(230,0,0,0.35)', fontSize: '11px', color: '#fca5a5', fontWeight: '700' }}>
+                    Connectez-vous à votre compte membre DWT pour pouvoir voter pendant le direct.
+                  </div>
+                ) : !canVoteMvp ? (
+                  <div style={{ marginBottom: '10px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(234,179,8,0.1)', border: '1px solid rgba(234,179,8,0.35)', fontSize: '11px', color: '#fde047', fontWeight: '700' }}>
+                    {match.status === 'upcoming'
+                      ? 'Le vote MVP ouvrira dès le lancement du match en direct.'
+                      : 'Match hors direct : seuls les joueurs ayant disputé ce match peuvent voter après le live.'}
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: '10px', padding: '6px 10px', borderRadius: '6px', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)', fontSize: '10px', color: '#4ade80', fontWeight: '800' }}>
+                    {didViewerParticipate
+                      ? 'Joueur confirmé sur ce match • Vote autorisé (hors auto-vote)'
+                      : `Membre connecté en direct (${streamEmbed || match.broadcastMode === 'external' ? 'App Externe / Embed' : 'Diffuseur DWT'}) • Vote autorisé`}
+                  </div>
+                )}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {candidateNames.map((name) => {
                     const cVotes = mvpVotesList.filter((v) => v.candidateGamertag === name).length;
                     const pct = totalMvpVotes > 0 ? Math.round((cVotes / totalMvpVotes) * 100) : 0;
                     const isVoted = votedCandidate === name;
+                    const isSelfCandidate = userIdentityAliases.includes(String(name || '').trim().toLowerCase());
+                    const isButtonDisabled = votingMvp || !canVoteMvp || isSelfCandidate;
                     return (
                       <button
                         key={name}
                         type="button"
-                        disabled={votingMvp}
+                        disabled={isButtonDisabled}
                         onClick={() => handleCastMvpVote(name)}
+                        title={isSelfCandidate ? 'Interdit de voter pour vous-même' : undefined}
                         style={{
                           width: '100%',
                           textAlign: 'left',
-                          background: isVoted ? 'rgba(230, 0, 0, 0.2)' : 'rgba(255,255,255,0.04)',
-                          border: isVoted ? '1px solid #e60000' : '1px solid rgba(255,255,255,0.1)',
+                          background: isSelfCandidate
+                            ? 'rgba(234, 179, 8, 0.08)'
+                            : isVoted
+                            ? 'rgba(230, 0, 0, 0.2)'
+                            : 'rgba(255,255,255,0.04)',
+                          border: isSelfCandidate
+                            ? '1px solid rgba(234, 179, 8, 0.35)'
+                            : isVoted
+                            ? '1px solid #e60000'
+                            : '1px solid rgba(255,255,255,0.1)',
                           borderRadius: '8px',
                           padding: '8px 10px',
-                          color: '#fff',
-                          cursor: 'pointer',
+                          color: isSelfCandidate ? '#cbd5e1' : '#fff',
+                          opacity: !canVoteMvp || isSelfCandidate ? 0.65 : 1,
+                          cursor: isButtonDisabled ? 'not-allowed' : 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '4px'
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontWeight: '800' }}>
-                          <span>{name}</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontWeight: '800', gap: '6px' }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span>{name}</span>
+                            {isSelfCandidate && (
+                              <span style={{ fontSize: '9px', padding: '1px 6px', borderRadius: '4px', background: 'rgba(234,179,8,0.2)', color: '#fde047', fontWeight: '900' }}>
+                                VOUS (INTERDIT)
+                              </span>
+                            )}
+                          </span>
                           <span style={{ fontSize: '11px', color: '#38bdf8' }}>{cVotes} ({pct}%)</span>
                         </div>
                         <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
@@ -1599,6 +1690,11 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                 {voteFeedback && (
                   <div style={{ marginTop: '10px', fontSize: '11px', color: '#22c55e', fontWeight: '700' }}>
                     {voteFeedback}
+                  </div>
+                )}
+                {voteError && (
+                  <div style={{ marginTop: '10px', fontSize: '11px', color: '#f87171', fontWeight: '700' }}>
+                    {voteError}
                   </div>
                 )}
               </div>

@@ -16,6 +16,7 @@ const {
   updateHighlight,
   deleteHighlight,
   voteMatchMvp,
+  registerLiveMatchWatch,
   closeMatchMvpVote,
   startLiveMatchStream,
   appendLiveMatchChunk,
@@ -34,8 +35,9 @@ router.post('/:id/live-start', protect, authorize('admin', 'moderator'), startLi
 router.post('/:id/live-chunk', protect, authorize('admin', 'moderator'), chunkUpload.single('chunk'), appendLiveMatchChunk);
 router.post('/:id/live-finish', protect, authorize('admin', 'moderator'), finishLiveMatchAndCreateHighlights);
 
-// Vote MVP ouvert aux joueurs et aux spectateurs (visionnages)
-router.post('/:id/mvp-vote', optionalAuth, voteMatchMvp);
+// Enregistrement du visionnage live et vote MVP (strictement réservé aux membres regardant le live ou aux joueurs du match, auto-vote interdit)
+router.post('/:id/live-watch', protect, registerLiveMatchWatch);
+router.post('/:id/mvp-vote', protect, voteMatchMvp);
 router.post('/:id/mvp-vote/close', protect, authorize('admin', 'moderator'), closeMatchMvpVote);
 
 // RSVP pour les joueurs
