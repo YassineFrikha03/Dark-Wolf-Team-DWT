@@ -1,8 +1,14 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const Player = require('../models/Player');
 const Application = require('../models/Application');
 const generateSecurityCode = require('../utils/generateCode');
+const {
+  validateUnifiedNickname,
+  getUnifiedNicknameStatus,
+  normalizeGameNicknames
+} = require('../utils/nicknamePolicy');
 const {
   sendWelcomeEmail,
   sendAdminNewUserAlert,
@@ -240,7 +246,17 @@ const login = async (req, res, next) => {
         bio: user.bio,
         discordTag: user.discordTag,
         favoriteGame: user.favoriteGame,
-        socialLinks: user.socialLinks
+        socialLinks: user.socialLinks,
+        realName: user.realName,
+        nationality: user.nationality,
+        phone: user.phone,
+        inGameRole: user.inGameRole,
+        gamesPlayed: user.gamesPlayed || [],
+        gameNicknames: user.gameNicknames || {},
+        unifiedNicknameConfirmed: Boolean(user.unifiedNicknameConfirmed),
+        dailyCheckIn: user.dailyCheckIn,
+        activityScores: user.activityScores,
+        nicknameStatus: getUnifiedNicknameStatus(user)
       }
     });
   } catch (error) {
@@ -254,9 +270,14 @@ const login = async (req, res, next) => {
 const getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
+    }
+    const userObj = user.toObject();
+    userObj.nicknameStatus = getUnifiedNicknameStatus(userObj);
     res.status(200).json({
       success: true,
-      user
+      user: userObj
     });
   } catch (error) {
     next(error);
@@ -268,34 +289,155 @@ const getMe = async (req, res, next) => {
 // @access  Privé
 const updateProfile = async (req, res, next) => {
   try {
-    const { gamertag, bio, avatar, discordTag, favoriteGame, socialLinks } = req.body;
+    const {
+      gamertag,
+      bio,
+      avatar,
+      discordTag,
+      favoriteGame,
+      socialLinks,
+      realName,
+      nationality,
+      phone,
+      inGameRole,
+      gamesPlayed,
+      gameNicknames,
+      syncUnifiedNickname
+    } = req.body;
 
     const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Utilisateur introuvable'
+      });
+    }
 
-    // Si changement de gamertag, vérifier disponibilité
-    if (gamertag && gamertag !== user.gamertag) {
-      const existing = await User.findOne({ gamertag });
+    const oldGamertag = user.gamertag;
+    const targetGamertag = gamertag !== undefined ? String(gamertag).trim() : user.gamertag;
+
+    const cleanGamesPlayed = Array.isArray(gamesPlayed)
+      ? Array.from(new Set(gamesPlayed.map((g) => String(g || '').trim()).filter(Boolean)))
+      : (user.gamesPlayed || []);
+
+    const nextFavoriteGame = favoriteGame !== undefined ? String(favoriteGame).trim() : user.favoriteGame;
+    if (nextFavoriteGame && !cleanGamesPlayed.includes(nextFavoriteGame)) {
+      cleanGamesPlayed.unshift(nextFavoriteGame);
+    }
+
+    let nextDiscordTag = discordTag !== undefined ? String(discordTag).trim() : (user.discordTag || '');
+    let nextSocialLinks = socialLinks !== undefined && socialLinks !== null
+      ? { ...(user.socialLinks?.toObject ? user.socialLinks.toObject() : user.socialLinks), ...socialLinks }
+      : (user.socialLinks?.toObject ? user.socialLinks.toObject() : (user.socialLinks || {}));
+
+    let nextGameNicknames = gameNicknames !== undefined
+      ? normalizeGameNicknames(gameNicknames)
+      : normalizeGameNicknames(user.gameNicknames);
+
+    if (syncUnifiedNickname === true && targetGamertag) {
+      // Aligner automatiquement Discord et tous les jeux sélectionnés sur le Gamertag officiel DWT
+      const existingDiscSuffix = nextDiscordTag.includes('#') ? `#${nextDiscordTag.split('#')[1]}` : '';
+      nextDiscordTag = `${targetGamertag}${existingDiscSuffix}`;
+      nextSocialLinks.discord = nextDiscordTag;
+      for (const g of cleanGamesPlayed) {
+        nextGameNicknames[g] = targetGamertag;
+      }
+    }
+
+    // Contrôle strict de la politique du Pseudo Unifié DWT (Espace = Discord = Jeux)
+    const nicknameCheck = validateUnifiedNickname({
+      gamertag: targetGamertag,
+      discordTag: nextDiscordTag,
+      socialLinks: nextSocialLinks,
+      gameNicknames: nextGameNicknames
+    });
+
+    if (!nicknameCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        field: nicknameCheck.field,
+        message: nicknameCheck.message
+      });
+    }
+
+    // Si changement de gamertag, vérifier disponibilité (insensible à la casse)
+    if (targetGamertag && targetGamertag.toLowerCase() !== (oldGamertag || '').toLowerCase()) {
+      const escaped = targetGamertag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const existing = await User.findOne({
+        _id: { $ne: user._id },
+        gamertag: { $regex: new RegExp(`^${escaped}$`, 'i') }
+      });
       if (existing) {
         return res.status(400).json({
           success: false,
-          message: 'Ce gamertag est déjà utilisé'
+          message: 'Ce gamertag est déjà utilisé par un autre membre'
         });
       }
-      user.gamertag = gamertag;
+      user.gamertag = targetGamertag;
+    } else if (targetGamertag && targetGamertag !== user.gamertag) {
+      user.gamertag = targetGamertag;
     }
 
-    if (bio !== undefined) user.bio = bio;
-    if (avatar !== undefined) user.avatar = avatar;
-    if (discordTag !== undefined) user.discordTag = discordTag;
-    if (favoriteGame !== undefined) user.favoriteGame = favoriteGame;
-    if (socialLinks !== undefined) user.socialLinks = socialLinks;
+    if (bio !== undefined) user.bio = String(bio);
+    if (avatar !== undefined) user.avatar = String(avatar).trim();
+    if (realName !== undefined) user.realName = String(realName).trim();
+    if (nationality !== undefined) user.nationality = String(nationality).trim();
+    if (phone !== undefined) user.phone = String(phone).trim();
+    if (inGameRole !== undefined) user.inGameRole = String(inGameRole).trim();
+    if (favoriteGame !== undefined) user.favoriteGame = nextFavoriteGame;
+    user.discordTag = nextDiscordTag;
+    user.socialLinks = nextSocialLinks;
+    user.gamesPlayed = cleanGamesPlayed;
+    user.gameNicknames = nextGameNicknames;
+    user.markModified('gameNicknames');
 
-    await user.save();
+    const nicknameStatus = getUnifiedNicknameStatus(user);
+    user.unifiedNicknameConfirmed = nicknameStatus.compliant;
+
+    let identityBonusAwarded = false;
+    if (nicknameStatus.compliant && !user.certifiedIdentityRewarded) {
+      user.certifiedIdentityRewarded = true;
+      if (!user.wolfBadges.some((b) => b.id === 'unified_identity')) {
+        user.wolfBadges.push({
+          id: 'unified_identity',
+          title: 'Identité Unifiée DWT',
+          description: 'Pseudo identique certifié sur DWT, Discord et ses jeux officiels.',
+          icon: 'Shield',
+          unlockedAt: new Date()
+        });
+      }
+      await user.addWolfReward(20, 25);
+      identityBonusAwarded = true;
+    } else {
+      await user.save();
+    }
+
+    // Synchroniser la fiche joueur Roster si existante pour ce gamertag
+    if (oldGamertag) {
+      const escapedOld = oldGamertag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rosterUpdate = {};
+      if (user.gamertag && user.gamertag !== oldGamertag) rosterUpdate.gamertag = user.gamertag;
+      if (realName !== undefined && user.realName) rosterUpdate.realName = user.realName;
+      if (nationality !== undefined && user.nationality) rosterUpdate.nationality = user.nationality;
+      if (inGameRole !== undefined && user.inGameRole) rosterUpdate.role = user.inGameRole;
+      if (Object.keys(rosterUpdate).length > 0) {
+        await Player.updateMany(
+          { gamertag: { $regex: new RegExp(`^${escapedOld}$`, 'i') } },
+          { $set: rosterUpdate }
+        ).catch(() => null);
+      }
+    }
+
+    const userObj = user.toObject();
+    userObj.nicknameStatus = nicknameStatus;
 
     res.status(200).json({
       success: true,
-      message: 'Profil mis à jour avec succès',
-      user
+      message: identityBonusAwarded
+        ? 'Profil mis à jour et Identité Unifiée certifiée (+20 Points & +25 XP) !'
+        : 'Profil mis à jour avec succès',
+      identityBonusAwarded,
+      user: userObj
     });
   } catch (error) {
     next(error);

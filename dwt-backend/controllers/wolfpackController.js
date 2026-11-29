@@ -96,7 +96,7 @@ const equipFrame = async (req, res, next) => {
   }
 };
 
-// @desc    Voter pour le MVP d'un match (valide automatiquement la mission vote_mvp)
+// @desc    Voter pour le MVP d'un match (redirige / applique les mêmes règles strictes que /api/matches/:id/mvp-vote)
 // @route   POST /api/wolfpack/vote-mvp
 // @access  Privé
 const voteMVP = async (req, res, next) => {
@@ -118,10 +118,34 @@ const voteMVP = async (req, res, next) => {
       });
     }
 
-    const currentWeekKey = getISOWeekKey();
-    const user = await User.findById(req.user._id);
+    if (match.status === 'upcoming') {
+      return res.status(400).json({
+        success: false,
+        message: 'Le vote MVP ouvre uniquement pendant le match en direct (visionnage requis) ou après le match pour les participants.'
+      });
+    }
 
-    // Vérifier si la mission vote_mvp est déjà validée cette semaine
+    const candidateLower = String(playerName).trim().toLowerCase();
+    if (req.user?.gamertag && candidateLower === req.user.gamertag.trim().toLowerCase()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Vote refusé : il est interdit de voter pour vous-même.'
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+    const hasMatchVote = (match.mvpVoting?.votes || []).some(
+      (v) => v.voterId === String(user._id)
+    );
+
+    if (!hasMatchVote) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ouvrez le diffuseur Live du match dans "Matchs & Lives" pour enregistrer un vote MVP vérifié.'
+      });
+    }
+
+    const currentWeekKey = getISOWeekKey();
     const alreadyDone = (user.weeklyMissionsCompleted || []).some(
       (m) => m.code === 'vote_mvp' && m.weekKey === currentWeekKey
     );
@@ -139,13 +163,11 @@ const voteMVP = async (req, res, next) => {
       const xp = missionDoc ? missionDoc.xp : 30;
 
       reward = await user.addWolfReward(pts, xp);
-    } else {
-      await user.save();
     }
 
     res.status(200).json({
       success: true,
-      message: `Vote enregistré pour ${playerName} ! 🐺🗳️`,
+      message: `Vote vérifié pour ${playerName} !`,
       missionCompleted: !alreadyDone,
       reward
     });

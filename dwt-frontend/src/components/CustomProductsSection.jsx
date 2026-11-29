@@ -11,6 +11,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { customizerState } from '../customizer/state';
+import API from '../services/api';
 import '../styles/customProductsSection.css';
 
 const CUSTOM_PRODUCTS = [
@@ -105,6 +106,17 @@ export const CustomProductsSection = ({ onOpenCustomStudio, onSelectCategory }) 
       category: targetCat,
       teamMode: !!product.isTeamPack
     });
+
+    if (localStorage.getItem('dwt_token')) {
+      API.post('/missions/track-activity', {
+        actionType: 'visit_shop',
+        detail: `darklab:${targetCat}`
+      })
+        .then(() => {
+          window.dispatchEvent(new Event('dwt_missions_updated'));
+        })
+        .catch(() => {});
+    }
 
     if (onSelectCategory) {
       onSelectCategory(targetCat);

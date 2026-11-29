@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X, ExternalLink, Eye, Clock, Sparkles, ShoppingBag, Trophy, UserPlus, Film, Play } from 'lucide-react';
+import API from '../services/api';
 
 // Extraire les bornes temporelles (#t=start,end) d'une vidéo segmentée
 export const parseMediaFragmentBounds = (url = '', startSecProp = null, endSecProp = null) => {
@@ -83,6 +84,23 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onNavigate }) => {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, onClose]);
+
+  // Suivi réel de visionnage pour la quête "watch_video" (>= 8 secondes)
+  useEffect(() => {
+    if (!isOpen || !video || !localStorage.getItem('dwt_token')) return undefined;
+    const timer = setTimeout(() => {
+      API.post('/missions/track-activity', {
+        actionType: 'watch_video',
+        durationSec: 8,
+        detail: video.title || video._id || 'video'
+      })
+        .then(() => {
+          window.dispatchEvent(new Event('dwt_missions_updated'));
+        })
+        .catch(() => {});
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [isOpen, video?._id, video?.title]);
 
   if (!isOpen || !video) return null;
 

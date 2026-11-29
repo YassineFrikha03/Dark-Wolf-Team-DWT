@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useCart } from '../context/CartContext';
 import { getImageUrl } from '../utils/imageUrl';
 import { Check, ChevronLeft, ChevronRight, ShoppingBag } from 'lucide-react';
+import API from '../services/api';
 
 const defaultColors = ['#e0e0e0', '#2a2a2a', '#2a2a4e'];
 
@@ -15,7 +16,19 @@ const ProductDetailModal = ({ product, isOpen, onClose }) => {
   useEffect(() => {
     setActiveThumb(0);
     setAddedToast(false);
-  }, [product]);
+    if (!isOpen || !product || !localStorage.getItem('dwt_token')) return undefined;
+    const timer = setTimeout(() => {
+      API.post('/missions/track-activity', {
+        actionType: 'visit_shop',
+        detail: product.name || product._id || 'product'
+      })
+        .then(() => {
+          window.dispatchEvent(new Event('dwt_missions_updated'));
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isOpen, product]);
 
   if (!isOpen || !product) return null;
 

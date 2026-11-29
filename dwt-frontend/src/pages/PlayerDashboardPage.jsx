@@ -43,13 +43,21 @@ import {
   Play,
   Pause,
   X,
-  Search
+  Search,
+  Zap,
+  ShieldCheck,
+  AlertTriangle,
+  Edit3
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberToast } from '../components/CyberToast';
 import LiveMatchModal from '../components/LiveMatchModal';
+import MemberActivitiesSection from '../components/MemberActivitiesSection';
+import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
 import API from '../services/api';
+import { getImageUrl } from '../utils/imageUrl';
+import { computeUnifiedNicknameCheck } from '../utils/nicknamePolicy';
 import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 
@@ -77,18 +85,13 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const [myPredictions, setMyPredictions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [missionsData, setMissionsData] = useState(null);
+  const [activitiesData, setActivitiesData] = useState(null);
   const [predictionInputs, setPredictionInputs] = useState({});
   const [submittingPred, setSubmittingPred] = useState({});
   const [rosterPlayers, setRosterPlayers] = useState([]);
 
   // Modal d'édition de profil
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
-  const [profileFormData, setProfileFormData] = useState({
-    gamertag: user?.gamertag || '',
-    bio: user?.bio || '',
-    favoriteGame: user?.favoriteGame || 'Valorant',
-    avatar: user?.avatar || ''
-  });
 
   // Messagerie Joueur & Coéquipiers
   const [chatConversations, setChatConversations] = useState([]);
@@ -164,6 +167,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         playersRes,
         leaderRes,
         missionsRes,
+        activitiesRes,
         profileRes,
         myPredRes,
         notifRes
@@ -175,6 +179,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         API.get('/players').catch(() => ({ data: { players: [] } })),
         API.get('/predictions/leaderboard').catch(() => ({ data: { leaderboard: [] } })),
         API.get('/missions/weekly').catch(() => ({ data: null })),
+        API.get('/missions/activities').catch(() => ({ data: null })),
         API.get('/wolfpack/profile').catch(() => ({ data: null })),
         API.get('/predictions/my').catch(() => ({ data: { predictions: [] } })),
         API.get('/notifications').catch(() => ({ data: { notifications: [], unreadCount: 0 } }))
@@ -186,6 +191,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setRosterPlayers(playersRes.data?.players || []);
       setLeaderboard(leaderRes.data?.leaderboard || []);
       setMissionsData(missionsRes.data || null);
+      setActivitiesData(activitiesRes.data || null);
       if (profileRes.data?.profile) setWolfProfile(profileRes.data.profile);
       setMyPredictions(myPredRes.data?.predictions || []);
       setNotifications(notifRes.data?.notifications || []);
@@ -226,25 +232,35 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     fetchPlayerData();
   }, [user]);
 
+  const refreshMissionsAndActivities = async () => {
+    try {
+      const [missRes, actRes, profRes] = await Promise.all([
+        API.get('/missions/weekly').catch(() => null),
+        API.get('/missions/activities').catch(() => null),
+        API.get('/wolfpack/profile').catch(() => null)
+      ]);
+      if (missRes?.data) setMissionsData(missRes.data);
+      if (actRes?.data) setActivitiesData(actRes.data);
+      if (profRes?.data?.profile) setWolfProfile(profRes.data.profile);
+    } catch (err) {
+      // Ignore refresh failure
+    }
+  };
+
   useEffect(() => {
     const onMatchesUpdated = () => {
       fetchPlayerData();
     };
+    const onMissionsUpdated = () => {
+      refreshMissionsAndActivities();
+    };
     window.addEventListener('dwt_matches_updated', onMatchesUpdated);
-    return () => window.removeEventListener('dwt_matches_updated', onMatchesUpdated);
+    window.addEventListener('dwt_missions_updated', onMissionsUpdated);
+    return () => {
+      window.removeEventListener('dwt_matches_updated', onMatchesUpdated);
+      window.removeEventListener('dwt_missions_updated', onMissionsUpdated);
+    };
   }, []);
-
-  // Synchroniser form data avec user
-  useEffect(() => {
-    if (user) {
-      setProfileFormData({
-        gamertag: user.gamertag || '',
-        bio: user.bio || '',
-        favoriteGame: user.favoriteGame || 'Valorant',
-        avatar: user.avatar || ''
-      });
-    }
-  }, [user]);
 
   // Synchroniser onglet initial si fourni
   useEffect(() => {
@@ -576,18 +592,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     setSelectedLiveMatch(match);
   };
 
-  const handleUpdateProfile = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await API.put('/auth/profile', profileFormData);
-      if (res.data?.success) {
-        updateUser(res.data.user);
-        showToast('Profil mis à jour avec succès !');
-        setShowEditProfileModal(false);
-      }
-    } catch (err) {
-      showToast(err.response?.data?.message || 'Erreur lors de la mise à jour du profil', 'error');
+  const handleProfileSaved = (updatedUser) => {
+    if (updatedUser) {
+      updateUser(updatedUser);
     }
+    refreshMissionsAndActivities();
   };
 
   // Enregistrer un pronostic
@@ -634,30 +643,60 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     }
   };
 
-  // Compléter une mission
-  const handleCompleteMission = async (code, actionType) => {
-    if (actionType === 'predict_match') {
-      setActiveNav('Pronostics');
-      return;
-    }
-    if (actionType === 'visit_shop') {
-      setActiveNav('Ma Boutique');
+  // Compléter une mission UNIQUEMENT après vérification réelle de l'action côté serveur
+  const handleCompleteMission = async (missionObj) => {
+    const { code, actionType, isEligibleToClaim, requirementHint } = missionObj;
+
+    if (!isEligibleToClaim) {
+      if (actionType === 'predict_match') {
+        setActiveNav('Pronostics');
+      } else if (actionType === 'vote_mvp') {
+        const liveM = matches.find((m) => m.status === 'live') || myPlayedFinishedMatches[0];
+        if (liveM) {
+          handleJoinMatch(liveM);
+        } else {
+          setActiveNav('Mes Matchs');
+        }
+      } else if (actionType === 'watch_video') {
+        const videoMatch = matches.find((m) => m.vodUrl || m.streamUrl || (Array.isArray(m.highlights) && m.highlights.length > 0));
+        if (videoMatch) {
+          handleJoinMatch(videoMatch);
+        } else if (onBackToSite) {
+          onBackToSite();
+          setTimeout(() => {
+            document.querySelector('#media-videos, #media')?.scrollIntoView({ behavior: 'smooth' });
+          }, 200);
+        }
+      } else if (actionType === 'community_challenge') {
+        const nickAudit = computeUnifiedNicknameCheck(user || {});
+        if (!nickAudit.discordMatched) {
+          setShowEditProfileModal(true);
+        } else {
+          setActiveNav('Activités & Défis');
+        }
+      } else if (actionType === 'visit_shop') {
+        if (onBackToSite) {
+          onBackToSite();
+          setTimeout(() => {
+            document.querySelector('#custom-gear, #shop')?.scrollIntoView({ behavior: 'smooth' });
+          }, 200);
+        } else {
+          setActiveNav('Ma Boutique');
+        }
+      }
+      showToast(requirementHint || 'Effectuez d abord l action requise avant de réclamer cette quête.', 'error', 5000);
       return;
     }
 
     try {
       const res = await API.post(`/missions/${code}/complete`);
       if (res.data?.success) {
-        showToast(res.data.message || 'Mission validée ! ');
-        const [missRes, profRes] = await Promise.all([
-          API.get('/missions/weekly'),
-          API.get('/wolfpack/profile').catch(() => null)
-        ]);
-        if (missRes.data) setMissionsData(missRes.data);
-        if (profRes?.data?.profile) setWolfProfile(profRes.data.profile);
+        showToast(res.data.message || 'Quête validée et récompensée !');
+        await refreshMissionsAndActivities();
       }
     } catch (err) {
-      showToast(err.response?.data?.message || 'Mission déjà validée cette semaine', 'error');
+      showToast(err.response?.data?.message || 'Action requise non vérifiée pour cette quête', 'error');
+      await refreshMissionsAndActivities();
     }
   };
 
@@ -761,6 +800,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     { label: 'Pronostics', icon: <Target size={18} /> },
     { label: 'Classement', icon: <Trophy size={18} /> },
     { label: 'Quêtes', icon: <Award size={18} /> },
+    { label: 'Activités & Défis', icon: <Zap size={18} /> },
     { label: 'Ma Boutique', icon: <ShoppingBag size={18} /> },
     { label: 'Actualités', icon: <FileText size={18} /> },
   ];
@@ -882,6 +922,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               {item.label === 'Quêtes' && missionsData && missionsData.completedCount < missionsData.totalMissions && (
                 <span style={{ marginLeft: 'auto', background: '#e60000', color: '#fff', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '800' }}>
                   {missionsData.totalMissions - missionsData.completedCount}
+                </span>
+              )}
+              {item.label === 'Activités & Défis' && activitiesData && !activitiesData.checkedInToday && (
+                <span style={{ marginLeft: 'auto', background: '#f59e0b', color: '#000', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '800' }}>
+                  1
                 </span>
               )}
               {item.label === 'Messagerie & Équipe' && totalUnreadMessages > 0 && (
@@ -1039,7 +1084,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 }}
               >
                 <img
-                  src={user?.avatar || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=250&q=80'}
+                  src={getImageUrl(user?.avatar) || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=250&q=80'}
                   alt={user?.gamertag || 'Joueur'}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
@@ -1054,9 +1099,55 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 <span className={`rank-pill ${currentRankName}`} style={{ fontSize: '10px' }}>
                   {currentRankName}
                 </span>
+                {(() => {
+                  const nickOk = computeUnifiedNicknameCheck(user || {}).compliant;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setShowEditProfileModal(true)}
+                      style={{
+                        background: nickOk ? 'rgba(34, 197, 94, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+                        border: nickOk ? '1px solid rgba(34, 197, 94, 0.45)' : '1px solid rgba(245, 158, 11, 0.45)',
+                        color: nickOk ? '#4ade80' : '#fbbf24',
+                        padding: '3px 9px',
+                        borderRadius: '12px',
+                        fontSize: '10px',
+                        fontWeight: '800',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}
+                      title="Politique Pseudo Unifié : Espace DWT = Discord = Jeux"
+                    >
+                      {nickOk ? <ShieldCheck size={12} /> : <AlertTriangle size={12} />}
+                      <span>{nickOk ? 'Pseudo Unifié Certifié' : 'Unifier Pseudo & Profil'}</span>
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => setShowEditProfileModal(true)}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.16)',
+                    color: '#fff',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px'
+                  }}
+                >
+                  <Edit3 size={12} />
+                  <span>Modifier Profil</span>
+                </button>
               </div>
               <div className="player-role-label">
-                Rôle : {user?.role === 'admin' ? 'Leader & Staff DWT' : user?.role === 'player' ? 'Joueur Officiel' : 'Membre de la Meute'} • Jeu : {user?.favoriteGame || 'Valorant'}
+                Rôle : {user?.role === 'admin' ? 'Leader & Staff DWT' : user?.role === 'player' ? 'Joueur Officiel' : 'Membre de la Meute'} • Jeu : {user?.favoriteGame || 'Valorant'}{user?.discordTag ? ` • Discord : ${user.discordTag}` : ''}
               </div>
 
               {/* XP Progress Bar */}
@@ -1277,14 +1368,29 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 {/* Mes Stats */}
                 <div className="dash-card">
                   <div className="dash-card-header">
-                    <span className="dash-card-title">Mes Stats & Pronostics</span>
-                    <Eye size={16} color="#64748b" style={{ cursor: 'pointer' }} onClick={() => setShowEditProfileModal(true)} />
+                    <span className="dash-card-title">Mes Stats & Identité</span>
+                    <button
+                      type="button"
+                      className="btn-mark-read"
+                      style={{ padding: '4px 10px', fontSize: '11px' }}
+                      onClick={() => setShowEditProfileModal(true)}
+                    >
+                      Éditer
+                    </button>
                   </div>
                   <div className="player-stats-list">
                     <div>Rang de Meute : <span className="val-red">{currentRankName}</span></div>
                     <div>Pronostics Gagnés : <span className="val-red">{wolfProfile?.predictionStats?.won ?? 0}</span> / {wolfProfile?.predictionStats?.total ?? 0}</div>
                     <div>Points Gagnés aux Pronos : <span className="val-red">{wolfProfile?.predictionStats?.pointsWon ?? 0} pts</span></div>
                     <div>Jeu Favori : <span className="val-red">{user?.favoriteGame || 'Valorant'}</span></div>
+                    {user?.realName && <div>Nom : <span style={{ color: '#fff', fontWeight: '700' }}>{user.realName}</span></div>}
+                    {user?.nationality && <div>Nationalité : <span style={{ color: '#fff', fontWeight: '700' }}>{user.nationality}</span></div>}
+                    <div>
+                      Discord & Jeux :{' '}
+                      <span style={{ color: computeUnifiedNicknameCheck(user || {}).compliant ? '#4ade80' : '#fbbf24', fontWeight: '800' }}>
+                        {computeUnifiedNicknameCheck(user || {}).compliant ? 'Pseudo Unifié OK' : 'À synchroniser'}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1806,13 +1912,19 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   {(missionsData?.missions || []).map((m) => (
                     <div key={m.code} className={`wp-mission-card ${m.isCompleted ? 'completed' : ''}`}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: m.isCompleted ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          {m.isCompleted ? <Check size={18} color="#22c55e" /> : <Award size={18} color="#f59e0b" />}
+                        <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: m.isCompleted ? 'rgba(34, 197, 94, 0.15)' : m.isEligibleToClaim ? 'rgba(56, 189, 248, 0.15)' : 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {m.isCompleted ? <Check size={18} color="#22c55e" /> : m.isEligibleToClaim ? <ShieldCheck size={18} color="#4ade80" /> : <Award size={18} color="#f59e0b" />}
                         </div>
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>{m.title}</div>
                           <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{m.description}</div>
-                          <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                          {!m.isCompleted && m.requirementHint && (
+                            <div style={{ fontSize: '10px', color: m.isEligibleToClaim ? '#4ade80' : '#fbbf24', marginTop: '4px', fontWeight: '600' }}>
+                              {m.isEligibleToClaim ? 'Action vérifiée : ' : 'Action requise : '}
+                              {m.requirementHint}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', gap: '6px', marginTop: '5px' }}>
                             <span style={{ fontSize: '10px', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', padding: '1px 5px', borderRadius: '4px', fontWeight: '700' }}>
                               +{m.points} Points
                             </span>
@@ -1829,18 +1941,80 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                         ) : (
                           <button
                             className="btn-mark-read"
-                            onClick={() => handleCompleteMission(m.code, m.actionType)}
-                            style={{ padding: '6px 12px', fontSize: '11px' }}
+                            onClick={() => handleCompleteMission(m)}
+                            style={{
+                              padding: '7px 13px',
+                              fontSize: '11px',
+                              background: m.isEligibleToClaim ? 'rgba(34, 197, 94, 0.18)' : undefined,
+                              borderColor: m.isEligibleToClaim ? '#22c55e' : undefined,
+                              color: m.isEligibleToClaim ? '#4ade80' : undefined
+                            }}
                           >
-                            {m.actionType === 'predict_match' ? 'Pronostiquer →' : m.actionType === 'visit_shop' ? 'Boutique →' : 'Participer & Valider'}
+                            {m.isEligibleToClaim
+                              ? `Valider (+${m.points} pts)`
+                              : m.actionType === 'predict_match'
+                                ? 'Pronostiquer →'
+                                : m.actionType === 'visit_shop'
+                                  ? 'Ouvrir Dark Lab →'
+                                  : m.actionType === 'watch_video'
+                                    ? 'Regarder Vidéo →'
+                                    : m.actionType === 'vote_mvp'
+                                      ? 'Aller sur Live →'
+                                      : 'Réaliser Défi →'}
                           </button>
                         )}
                       </div>
                     </div>
                   ))}
                 </div>
+
+                {/* Passerelle rapide vers Activités & Défis */}
+                <div
+                  style={{
+                    marginTop: '18px',
+                    padding: '14px 16px',
+                    borderRadius: '10px',
+                    background: 'rgba(56, 189, 248, 0.06)',
+                    border: '1px solid rgba(56, 189, 248, 0.25)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>
+                      Envie de plus d XP ? Check-in Quotidien, Arène Réflexes & Quiz Tactique
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      Accomplissez nos défis interactifs pour débloquer des récompenses hebdomadaires et valider le Défi Communautaire.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-rejoindre"
+                    onClick={() => setActiveNav('Activités & Défis')}
+                    style={{ padding: '8px 14px', fontSize: '12px' }}
+                  >
+                    Ouvrir Activités & Défis →
+                  </button>
+                </div>
               </div>
             </div>
+          )}
+
+          {/* =========================================================================
+              VUE : ACTIVITÉS & DÉFIS INTERACTIFS DE LA MEUTE
+              ========================================================================= */}
+          {activeNav === 'Activités & Défis' && (
+            <MemberActivitiesSection
+              user={user}
+              activitiesData={activitiesData}
+              onRefreshActivities={refreshMissionsAndActivities}
+              onOpenProfileEdit={() => setShowEditProfileModal(true)}
+              showToast={showToast}
+            />
           )}
 
           {/* =========================================================================
@@ -2440,6 +2614,20 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   <div style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
                     <strong style={{ color: '#fff' }}>4. Image de la Structure :</strong> Port des couleurs de l'équipe lors des compétitions et streams officiels.
                   </div>
+                  <div style={{ background: 'rgba(230,0,0,0.08)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)', gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                    <div>
+                      <strong style={{ color: '#fff' }}>5. Règle du Pseudo Unifié (Obligatoire) :</strong>{' '}
+                      Votre pseudonyme doit être strictement identique dans votre <strong>Espace Joueur DWT</strong>, sur votre compte <strong>Discord officiel</strong> et dans <strong>tous les jeux</strong> auxquels vous participez ({user?.gamertag || 'Gamertag'}).
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-mark-read"
+                      onClick={() => setShowEditProfileModal(true)}
+                      style={{ padding: '6px 12px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                    >
+                      {computeUnifiedNicknameCheck(user || {}).compliant ? 'Identité Certifiée' : 'Synchroniser mon Pseudo →'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2456,6 +2644,12 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   className="btn-rejoindre"
                   style={{ padding: '6px 14px', fontSize: '12px' }}
                   onClick={() => {
+                    API.post('/missions/track-activity', {
+                      actionType: 'visit_shop',
+                      detail: 'dashboard-shop-btn'
+                    })
+                      .then(() => refreshMissionsAndActivities())
+                      .catch(() => {});
                     if (onBackToSite) onBackToSite();
                     setTimeout(() => {
                       document.querySelector('#shop')?.scrollIntoView({ behavior: 'smooth' });
@@ -2977,55 +3171,14 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         </main>
       </div>
 
-      {/* MODAL : EDITER LE PROFIL JOUEUR */}
-      {showEditProfileModal && (
-        <div className="dash-modal-backdrop">
-          <div className="dash-modal-box">
-            <h3 className="dash-modal-title">Modifier Mon Profil</h3>
-            <form onSubmit={handleUpdateProfile}>
-              <div className="dash-form-group">
-                <label className="dash-form-label">Gamertag (Pseudo)</label>
-                <input
-                  type="text"
-                  className="dash-form-input"
-                  value={profileFormData.gamertag}
-                  onChange={(e) => setProfileFormData({ ...profileFormData, gamertag: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="dash-form-group">
-                <label className="dash-form-label">Jeu favori</label>
-                <input
-                  type="text"
-                  className="dash-form-input"
-                  value={profileFormData.favoriteGame}
-                  onChange={(e) => setProfileFormData({ ...profileFormData, favoriteGame: e.target.value })}
-                />
-              </div>
-
-              <div className="dash-form-group">
-                <label className="dash-form-label">Bio / Présentation</label>
-                <textarea
-                  rows={3}
-                  className="dash-form-textarea"
-                  value={profileFormData.bio}
-                  onChange={(e) => setProfileFormData({ ...profileFormData, bio: e.target.value })}
-                />
-              </div>
-
-              <div className="dash-modal-btn-row">
-                <button type="button" className="btn-dash-approve" onClick={() => setShowEditProfileModal(false)}>
-                  Annuler
-                </button>
-                <button type="submit" className="btn-dash-reject">
-                  Enregistrer
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* MODAL : EDITER LE PROFIL JOUEUR & IDENTITÉ UNIFIÉE */}
+      <EditPlayerProfileModal
+        isOpen={showEditProfileModal}
+        onClose={() => setShowEditProfileModal(false)}
+        user={user}
+        onSaved={handleProfileSaved}
+        showToast={showToast}
+      />
 
       {/* Visionnage du Match et Analyse 3 Colonnes */}
       {selectedLiveMatch && (
@@ -3033,7 +3186,10 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
           match={selectedLiveMatch}
           isOpen={Boolean(selectedLiveMatch)}
           currentPlayerGamertag={user?.gamertag || myRosterPlayer?.gamertag || user?.name || ''}
-          onClose={() => setSelectedLiveMatch(null)}
+          onClose={() => {
+            setSelectedLiveMatch(null);
+            refreshMissionsAndActivities();
+          }}
         />
       )}
     </div>

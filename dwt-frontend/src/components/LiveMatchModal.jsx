@@ -90,6 +90,23 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
       .catch(() => {});
   }, [isOpen, match?._id, match?.status, match?.isLive, match?.broadcastMode, match?.streamUrl, authUser?._id]);
 
+  // Suivi réel de visionnage (>= 8 secondes sur live/replay/highlight) pour débloquer la quête watch_video
+  useEffect(() => {
+    if (!isOpen || !match?._id || !authUser?._id) return undefined;
+    const timer = setTimeout(() => {
+      API.post('/missions/track-activity', {
+        actionType: 'watch_video',
+        durationSec: 8,
+        detail: match.tournamentName || match._id
+      })
+        .then(() => {
+          window.dispatchEvent(new Event('dwt_missions_updated'));
+        })
+        .catch(() => {});
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [isOpen, match?._id, authUser?._id]);
+
   useEffect(() => {
     if (isOpen && match?._id) {
       document.body.style.overflow = 'hidden';

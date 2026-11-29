@@ -185,28 +185,42 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
     }
   };
 
-  // Handle Mission Completion Action
-  const handleCompleteMission = async (code, actionType, actionUrl) => {
+  // Handle Mission Completion Action (vérification stricte des prérequis)
+  const handleCompleteMission = async (missionObj) => {
     if (!user) {
       showFeedback('Connectez-vous pour accomplir des missions !', 'error');
       return;
     }
 
-    if (actionType === 'predict_match') {
-      setActiveTab('PRED');
-      return;
-    }
+    const { code, actionType, isEligibleToClaim, requirementHint } = missionObj;
 
-    if (actionType === 'visit_shop') {
-      onClose();
-      document.querySelector('#shop')?.scrollIntoView({ behavior: 'smooth' });
+    if (!isEligibleToClaim) {
+      if (actionType === 'predict_match') {
+        setActiveTab('PRED');
+      } else if (actionType === 'visit_shop') {
+        onClose();
+        setTimeout(() => {
+          document.querySelector('#custom-gear, #shop')?.scrollIntoView({ behavior: 'smooth' });
+        }, 120);
+      } else if (actionType === 'watch_video') {
+        onClose();
+        setTimeout(() => {
+          document.querySelector('#media-videos, #media')?.scrollIntoView({ behavior: 'smooth' });
+        }, 120);
+      } else if (actionType === 'vote_mvp') {
+        onClose();
+        setTimeout(() => {
+          document.querySelector('#matches-live')?.scrollIntoView({ behavior: 'smooth' });
+        }, 120);
+      }
+      showFeedback(requirementHint || 'Effectuez d abord l action demandée avant de réclamer la quête.', 'error');
+      return;
     }
 
     try {
       const res = await API.post(`/missions/${code}/complete`);
       if (res.data?.success) {
         showFeedback(res.data.message || 'Mission accomplie !');
-        // Refresh missions and profile
         const [missRes, profRes] = await Promise.all([
           API.get('/missions/weekly'),
           API.get('/wolfpack/profile').catch(() => null)
@@ -215,7 +229,7 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
         if (profRes?.data?.profile) setWolfProfile(profRes.data.profile);
       }
     } catch (err) {
-      showFeedback(err.response?.data?.message || 'Erreur de validation de mission', 'error');
+      showFeedback(err.response?.data?.message || 'Conditions de la quête non encore remplies.', 'error');
     }
   };
 
@@ -1283,6 +1297,12 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                       <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
                         {m.description}
                       </div>
+                      {!m.isCompleted && m.requirementHint && (
+                        <div style={{ fontSize: '10px', color: m.isEligibleToClaim ? '#4ade80' : '#f59e0b', marginTop: '4px', fontWeight: '600' }}>
+                          {m.isEligibleToClaim ? 'Vérifié : ' : 'Requis : '}
+                          {m.requirementHint}
+                        </div>
+                      )}
                       <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
                         <span style={{ fontSize: '10px', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', padding: '1px 6px', borderRadius: '4px', fontWeight: '700' }}>
                           +{m.points} Points
@@ -1302,13 +1322,13 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                       </span>
                     ) : (
                       <button
-                        onClick={() => handleCompleteMission(m.code, m.actionType, m.actionUrl)}
+                        onClick={() => handleCompleteMission(m)}
                         style={{
                           padding: '7px 14px',
                           borderRadius: '8px',
-                          background: 'rgba(255,255,255,0.08)',
-                          border: '1px solid rgba(255,255,255,0.2)',
-                          color: '#fff',
+                          background: m.isEligibleToClaim ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255,255,255,0.08)',
+                          border: m.isEligibleToClaim ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.2)',
+                          color: m.isEligibleToClaim ? '#4ade80' : '#fff',
                           fontWeight: '700',
                           fontSize: '11px',
                           cursor: 'pointer',
@@ -1316,15 +1336,27 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                           whiteSpace: 'nowrap'
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.background = '#e60000';
-                          e.currentTarget.style.borderColor = '#e60000';
+                          e.currentTarget.style.background = m.isEligibleToClaim ? '#16a34a' : '#e60000';
+                          e.currentTarget.style.borderColor = m.isEligibleToClaim ? '#16a34a' : '#e60000';
+                          e.currentTarget.style.color = '#fff';
                         }}
                         onMouseLeave={(e) => {
-                          e.currentTarget.style.background = 'rgba(255,255,255,0.08)';
-                          e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)';
+                          e.currentTarget.style.background = m.isEligibleToClaim ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255,255,255,0.08)';
+                          e.currentTarget.style.borderColor = m.isEligibleToClaim ? '#22c55e' : 'rgba(255,255,255,0.2)';
+                          e.currentTarget.style.color = m.isEligibleToClaim ? '#4ade80' : '#fff';
                         }}
                       >
-                        {m.actionType === 'predict_match' ? 'Pronostiquer →' : m.actionType === 'visit_shop' ? 'Visiter Shop →' : 'Participer & Valider'}
+                        {m.isEligibleToClaim
+                          ? 'Réclamer la Quête'
+                          : m.actionType === 'predict_match'
+                            ? 'Pronostiquer'
+                            : m.actionType === 'visit_shop'
+                              ? 'Explorer Dark Lab'
+                              : m.actionType === 'watch_video'
+                                ? 'Regarder Vidéo'
+                                : m.actionType === 'vote_mvp'
+                                  ? 'Matchs Live'
+                                  : 'Action requise'}
                       </button>
                     )}
                   </div>
@@ -1332,31 +1364,29 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
               ))}
             </div>
 
-            {/* Quick MVP Voting Form Modal Card inside Missions */}
-            {missionsData?.missions?.find((m) => m.code === 'vote_mvp' && !m.isCompleted) && (
-              <div style={{ marginTop: '20px', padding: '16px', background: 'rgba(245, 158, 11, 0.05)', border: '1px solid rgba(245, 158, 11, 0.2)', borderRadius: '12px' }}>
-                <div style={{ fontSize: '12px', fontWeight: '800', color: '#f59e0b', marginBottom: '8px' }}>
-                   Vote Rapide pour le MVP du Match
+            {/* Rappel Vote MVP Live */}
+            {missionsData?.missions?.find((m) => m.code === 'vote_mvp' && !m.isCompleted && !m.isEligibleToClaim) && (
+              <div style={{ marginTop: '20px', padding: '16px', background: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: '800', color: '#f59e0b', marginBottom: '4px' }}>
+                    Vote MVP Officiel (Direct & Participants Uniquement)
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                    Regardez un match en direct dans le diffuseur DWT (ou participez à la rencontre) pour voter MVP sans auto-vote et débloquer cette quête.
+                  </div>
                 </div>
-                <form onSubmit={handleVoteMvp} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  <select
-                    value={selectedMvpPlayer}
-                    onChange={(e) => setSelectedMvpPlayer(e.target.value)}
-                    style={{ flex: 1, padding: '8px', borderRadius: '6px', background: '#111', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', fontSize: '12px' }}
-                  >
-                    {rosterPlayers.map((p) => (
-                      <option key={p._id || p.gamertag} value={p.gamertag}>
-                        {p.gamertag} ({p.game})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    style={{ padding: '8px 16px', borderRadius: '6px', background: '#f59e0b', border: 'none', color: '#000', fontWeight: '800', fontSize: '12px', cursor: 'pointer' }}
-                  >
-                    Voter & Valider Mission (+30 pts)
-                  </button>
-                </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    setTimeout(() => {
+                      document.querySelector('#matches-live')?.scrollIntoView({ behavior: 'smooth' });
+                    }, 120);
+                  }}
+                  style={{ padding: '8px 16px', borderRadius: '6px', background: '#f59e0b', border: 'none', color: '#000', fontWeight: '800', fontSize: '12px', cursor: 'pointer' }}
+                >
+                  Ouvrir Matchs & Lives
+                </button>
               </div>
             )}
           </div>

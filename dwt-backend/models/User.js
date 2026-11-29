@@ -82,6 +82,69 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    // Profil Joueur & Membre étendu + Politique Pseudo Unifié
+    realName: {
+      type: String,
+      trim: true,
+      maxlength: [80, 'Le nom complet ne peut pas dépasser 80 caractères'],
+      default: ''
+    },
+    nationality: {
+      type: String,
+      trim: true,
+      maxlength: [60, 'La nationalité ne peut pas dépasser 60 caractères'],
+      default: ''
+    },
+    phone: {
+      type: String,
+      trim: true,
+      maxlength: [30, 'Le numéro de téléphone ne peut pas dépasser 30 caractères'],
+      default: ''
+    },
+    inGameRole: {
+      type: String,
+      trim: true,
+      maxlength: [60, 'Le rôle en jeu ne peut pas dépasser 60 caractères'],
+      default: ''
+    },
+    gamesPlayed: {
+      type: [String],
+      default: []
+    },
+    gameNicknames: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {}
+    },
+    unifiedNicknameConfirmed: {
+      type: Boolean,
+      default: false
+    },
+    certifiedIdentityRewarded: {
+      type: Boolean,
+      default: false
+    },
+    // Activités quotidiennes et preuves de quêtes vérifiées côté serveur
+    dailyCheckIn: {
+      lastCheckInDate: { type: String, default: '' },
+      streak: { type: Number, default: 0 },
+      totalCheckIns: { type: Number, default: 0 }
+    },
+    weeklyActivityProofs: [
+      {
+        weekKey: { type: String, required: true },
+        actionType: { type: String, required: true },
+        detail: { type: String, default: '' },
+        recordedAt: { type: Date, default: Date.now }
+      }
+    ],
+    activityScores: {
+      bestReactionMs: { type: Number, default: 0 },
+      quizBestScore: { type: Number, default: 0 },
+      totalQuizzes: { type: Number, default: 0 },
+      totalReactionRuns: { type: Number, default: 0 },
+      lastQuizWeekKey: { type: String, default: '' },
+      lastReactionWeekKey: { type: String, default: '' }
+    },
     // Système Wolf Pack Gamification
     wolfPoints: {
       type: Number,
