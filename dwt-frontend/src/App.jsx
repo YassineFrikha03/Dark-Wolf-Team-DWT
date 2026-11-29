@@ -40,8 +40,9 @@ import ShopPage from './pages/ShopPage';
 import CustomizerModal from './customizer/CustomizerModal';
 
 function AppContent() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, updateUser } = useAuth();
   const location = useLocation();
+  const [credentialConfirmBanner, setCredentialConfirmBanner] = useState(null);
   const [currentView, setCurrentView] = useState(() => {
     const path = window.location.pathname;
     const hash = window.location.hash;
@@ -97,6 +98,38 @@ function AppContent() {
   });
 
   // Protection automatique des vues privées (Admin et Joueur)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const verifyToken = params.get('verifyCredentialToken');
+    const requestId = params.get('requestId');
+    if (verifyToken && requestId) {
+      window.history.replaceState(null, '', window.location.pathname || '/');
+      API.post('/credential-requests/confirm-token', {
+        requestId,
+        token: verifyToken
+      })
+        .then((res) => {
+          if (res.data?.success) {
+            setCredentialConfirmBanner({
+              type: 'success',
+              message: res.data.message || 'Nouvel email verifie ! Vos nouveaux identifiants sont desormais actifs.'
+            });
+            if (res.data.updatedUser && user) {
+              updateUser({ ...user, ...res.data.updatedUser });
+            } else if (!user) {
+              setAuthModal({ isOpen: true, tab: 'login' });
+            }
+          }
+        })
+        .catch((err) => {
+          setCredentialConfirmBanner({
+            type: 'error',
+            message: err.response?.data?.message || 'Lien de confirmation du nouvel email invalide ou expire.'
+          });
+        });
+    }
+  }, []);
+
   useEffect(() => {
     const handleOpenAuthEvent = (e) => {
       const tab = e.detail?.tab || 'login';
@@ -1085,6 +1118,47 @@ function AppContent() {
         }}
         onGoToAdmin={goToAdmin}
       />
+
+      {credentialConfirmBanner && (
+        <div
+          style={{
+            position: 'fixed',
+            top: '20px',
+            right: '20px',
+            zIndex: 99999,
+            maxWidth: '440px',
+            background: '#0b101b',
+            border: `1px solid ${credentialConfirmBanner.type === 'success' ? '#22c55e' : '#ef4444'}`,
+            borderRadius: '10px',
+            padding: '14px 16px',
+            color: '#fff',
+            boxShadow: '0 12px 35px rgba(0, 0, 0, 0.55)',
+            fontSize: '13px',
+            lineHeight: 1.45
+          }}
+        >
+          <div style={{ fontWeight: '800', color: credentialConfirmBanner.type === 'success' ? '#4ade80' : '#f87171', marginBottom: '4px' }}>
+            {credentialConfirmBanner.type === 'success' ? 'Verification Nouvel Email Reussie' : 'Erreur de Verification'}
+          </div>
+          <div>{credentialConfirmBanner.message}</div>
+          <button
+            type="button"
+            onClick={() => setCredentialConfirmBanner(null)}
+            style={{
+              marginTop: '10px',
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid #334155',
+              color: '#e2e8f0',
+              borderRadius: '6px',
+              padding: '4px 10px',
+              fontSize: '11px',
+              cursor: 'pointer'
+            }}
+          >
+            Fermer
+          </button>
+        </div>
+      )}
     </>
   );
 }

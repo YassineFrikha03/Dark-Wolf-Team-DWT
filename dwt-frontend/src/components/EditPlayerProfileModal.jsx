@@ -10,7 +10,8 @@ import {
   Phone,
   Gamepad2,
   Link2,
-  Check
+  Check,
+  KeyRound
 } from 'lucide-react';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
@@ -20,7 +21,7 @@ import {
   computeUnifiedNicknameCheck
 } from '../utils/nicknamePolicy';
 
-const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast }) => {
+const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onOpenCredentialRequest }) => {
   const [formData, setFormData] = useState({
     gamertag: '',
     realName: '',
@@ -530,6 +531,43 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast }) =
                 onChange={(e) => setFormData({ ...formData, bio: e.target.value })}
               />
             </div>
+          </div>
+
+          {/* Section Securite Email & Mot de passe */}
+          <div style={{ background: '#070a12', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: '10px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '12px', fontWeight: '800', color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <KeyRound size={15} color="#38bdf8" /> Email & Mot de Passe ({user?.email})
+              </div>
+              <p style={{ fontSize: '11px', color: '#94a3b8', margin: '4px 0 0', lineHeight: 1.45 }}>
+                Tout changement d email ou de mot de passe passe par une demande a l administration et une double verification par email.
+              </p>
+            </div>
+            {onOpenCredentialRequest && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose?.();
+                  onOpenCredentialRequest();
+                }}
+                style={{
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  border: '1px solid #38bdf8',
+                  color: '#38bdf8',
+                  padding: '8px 14px',
+                  borderRadius: '8px',
+                  fontSize: '11px',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <KeyRound size={13} /> Modifier Email / Mot de Passe
+              </button>
+            )}
           </div>
 
           {/* Section 3 : Réseaux Streaming & Communauté */}

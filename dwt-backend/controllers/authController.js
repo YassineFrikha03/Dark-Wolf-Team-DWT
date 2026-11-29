@@ -449,6 +449,14 @@ const updateProfile = async (req, res, next) => {
 // @access  Privé
 const changePassword = async (req, res, next) => {
   try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        requiresAdminWorkflow: true,
+        message: "Pour des raisons de securite, la modification de votre email ou mot de passe doit passer par une demande officielle aupres de l'administration avec double verification email."
+      });
+    }
+
     const { currentPassword, newPassword } = req.body;
 
     if (!currentPassword || !newPassword) {

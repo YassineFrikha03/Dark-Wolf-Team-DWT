@@ -715,6 +715,101 @@ const giftWinnerTemplate = ({ gamertag, gift, ruleLabel, rewardLabel, playerSpac
   return baseEmailWrapper(`Vous etes #1 (${ruleLabel}) - Gift ${gift?.monthLabel || ''}`, content);
 };
 
+// 19. Verification Ancien Email (Preuve d'identite du membre)
+const credentialOldEmailCodeTemplate = ({ gamertag, oldEmail, requestedNewEmail, requestType, code }) => {
+  const typeLabel =
+    requestType === 'email'
+      ? "Changement d'adresse email"
+      : requestType === 'password'
+        ? 'Nouveau mot de passe genere par l administration'
+        : "Changement d'email et nouveau mot de passe genere";
+
+  const content = `
+    <h2 style="color: #f59e0b;">Verification de votre identite (Ancien Email)</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>Une demande officielle de modification d'identifiants a ete initiee depuis votre <strong>Espace Joueur Dark Wolf Team</strong>.</p>
+    <div class="info-box">
+      <p style="margin: 4px 0;"><strong>Type de demande :</strong> ${typeLabel}</p>
+      <p style="margin: 4px 0;"><strong>Email actuel (verifie ici) :</strong> ${oldEmail}</p>
+      ${requestedNewEmail && requestedNewEmail !== oldEmail ? `<p style="margin: 4px 0;"><strong>Nouvel email souhaite :</strong> <span class="accent">${requestedNewEmail}</span></p>` : ''}
+    </div>
+    <p>Pour confirmer que vous etes bien le proprietaire legitime de ce compte et transmettre votre demande a l'administration, saisissez ce <strong>code de securite a 6 chiffres</strong> :</p>
+    <div style="text-align: center; margin: 22px 0;">
+      <div class="code-badge">${code}</div>
+    </div>
+    <div class="info-box">
+      <p style="margin: 0; color: #ff6666; font-size: 12px;"><strong>Securite :</strong> Ce code est valable pendant 30 minutes. Si vous n'avez pas demande cette modification, ignorez ce message et prevenez immediatement un administrateur Dark Wolf Team.</p>
+    </div>
+  `;
+  return baseEmailWrapper(`Code verification ancien email : ${code} - Dark Wolf Team`, content);
+};
+
+// 20. Envoi du Nouveau Mot de Passe genere + Verification du Nouvel Email
+const credentialNewEmailInviteTemplate = ({
+  gamertag,
+  oldEmail,
+  newEmail,
+  requestType,
+  generatedPassword,
+  verificationCode,
+  verificationUrl
+}) => {
+  const emailChanged = Boolean(newEmail && oldEmail && newEmail.toLowerCase() !== oldEmail.toLowerCase());
+  const content = `
+    <h2 style="color: #4ade80;">Validation Admin : Nouveaux Identifiants & Verification</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>L'administration de la <strong>Dark Wolf Team</strong> a approuve votre demande (apres verification de votre ancien email) et a genere un nouveau mot de passe securise pour votre compte, exactement comme lors de l'inscription.</p>
+    <div class="credentials-box">
+      <div class="cred-row">
+        <span class="cred-label">${emailChanged ? 'Nouvel Email de connexion :' : 'Email de connexion :'}</span>
+        <span class="cred-value">${newEmail}</span>
+      </div>
+      <div class="cred-row">
+        <span class="cred-label">Nouveau Mot de passe genere :</span>
+        <span class="cred-value">${generatedPassword}</span>
+      </div>
+      <div class="cred-row">
+        <span class="cred-label">Statut :</span>
+        <span class="cred-value" style="color: #fbbf24;">EN ATTENTE DE VERIFICATION DU NOUVEL EMAIL</span>
+      </div>
+    </div>
+    <p><strong>Derniere etape obligatoire :</strong> Pour verifier cet email et activer immediatement vos nouveaux identifiants (type : ${requestType}), saisissez le <strong>code a 6 chiffres</strong> ci-dessous dans votre Espace Joueur ou cliquez sur le bouton de validation :</p>
+    <div style="text-align: center; margin: 20px 0;">
+      <div class="code-badge">${verificationCode}</div>
+    </div>
+    <div class="btn-container">
+      <a href="${verificationUrl}" class="btn-green">Verifier le Nouvel Email & Activer</a>
+    </div>
+    <p style="font-size: 11px; color: #94a3b8; text-align: center; word-break: break-all;">
+      Lien direct de confirmation : <a href="${verificationUrl}" style="color: #4ade80;">${verificationUrl}</a>
+    </p>
+    <div class="info-box">
+      <p style="margin: 0; color: #cbd5e1; font-size: 12px;">Conservez precieusement ce mot de passe genere. Vos nouveaux identifiants ne seront actifs qu'une fois la verification terminee (delai maximum : 24 heures).</p>
+    </div>
+  `;
+  return baseEmailWrapper(`Verification Nouvel Email & Mot de Passe - Dark Wolf Team`, content);
+};
+
+// 21. Confirmation finale de mise a jour des identifiants (Ancien + Nouvel email)
+const credentialChangedAlertTemplate = ({ gamertag, oldEmail, newEmail, requestType }) => {
+  const emailChanged = Boolean(newEmail && oldEmail && newEmail.toLowerCase() !== oldEmail.toLowerCase());
+  const content = `
+    <h2 style="color: #38bdf8;">Identifiants officiellement mis a jour</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>La double verification par email a reussi et vos nouveaux identifiants <strong>Dark Wolf Team</strong> sont desormais actifs.</p>
+    <div class="info-box-success">
+      <p style="margin: 4px 0;"><strong>Operation validee :</strong> ${requestType === 'email' ? "Changement d'email + mot de passe genere" : requestType === 'password' ? 'Nouveau mot de passe genere' : 'Nouvel email + nouveau mot de passe genere'}</p>
+      <p style="margin: 4px 0;"><strong>Ancien email :</strong> ${oldEmail}</p>
+      <p style="margin: 4px 0;"><strong>${emailChanged ? 'Nouvel email actif' : 'Email actif'} :</strong> ${newEmail}</p>
+      <p style="margin: 4px 0;"><strong>Date d'activation :</strong> ${new Date().toLocaleString('fr-FR')}</p>
+    </div>
+    <div class="info-box">
+      <p style="margin: 0; color: #ff6666; font-size: 12px;">Si vous n'etes pas a l'origine de ce changement, contactez immediatement l'administration Dark Wolf Team.</p>
+    </div>
+  `;
+  return baseEmailWrapper('Confirmation de modification Email / Mot de passe - Dark Wolf Team', content);
+};
+
 module.exports = {
   recruitmentInviteTemplate,
   applicationSubmittedTemplate,
@@ -735,5 +830,8 @@ module.exports = {
   adminNewOrderAlertTemplate,
   matchInvitationTemplate,
   matchStatusUpdateTemplate,
-  giftWinnerTemplate
+  giftWinnerTemplate,
+  credentialOldEmailCodeTemplate,
+  credentialNewEmailInviteTemplate,
+  credentialChangedAlertTemplate
 };

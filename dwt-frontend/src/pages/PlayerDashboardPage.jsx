@@ -48,7 +48,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   Edit3,
-  Gift
+  Gift,
+  KeyRound
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
@@ -57,6 +58,7 @@ import LiveMatchModal from '../components/LiveMatchModal';
 import MemberActivitiesSection from '../components/MemberActivitiesSection';
 import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
 import PlayerGiftsShowcaseCard from '../components/PlayerGiftsShowcaseCard';
+import PlayerCredentialRequestModal from '../components/PlayerCredentialRequestModal';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { computeUnifiedNicknameCheck } from '../utils/nicknamePolicy';
@@ -102,8 +104,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const [submittingPred, setSubmittingPred] = useState({});
   const [rosterPlayers, setRosterPlayers] = useState([]);
 
-  // Modal d'édition de profil
+  // Modal d'édition de profil et securite identifiants
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [showCredentialModal, setShowCredentialModal] = useState(false);
 
   // Messagerie Joueur & Coéquipiers
   const [chatConversations, setChatConversations] = useState([]);
@@ -590,7 +593,10 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setUnreadNotifCount((prev) => Math.max(0, prev - 1));
 
       // Navigation contextuelle
-      if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
+      if (notif.type === 'credential_change' || notif.metadata?.credentialRequestId) {
+        setActiveNav('Mon Profil');
+        setShowCredentialModal(true);
+      } else if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
         setActiveNav('Classement');
       } else if (notif.type === 'match_invite' || notif.type === 'match_update') {
         setActiveNav('Mes Matchs');
@@ -1097,7 +1103,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           title="Cliquer pour voir et marquer comme lu"
                         >
                           <div style={{ marginTop: '2px', flexShrink: 0 }}>
-                            {n.type === 'gift_announcement' ? (
+                            {n.type === 'credential_change' ? (
+                              <KeyRound size={18} color="#38bdf8" />
+                            ) : n.type === 'gift_announcement' ? (
                               <Gift size={18} color="#f59e0b" />
                             ) : n.type === 'match_invite' || n.type === 'match_update' ? (
                               <Calendar size={18} color="#22c55e" />
@@ -1733,13 +1741,30 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 </div>
               </div>
 
-              {/* Bouton d'édition du profil */}
-              <button
-                className="dash-bottom-action-btn"
-                onClick={() => setShowEditProfileModal(true)}
-              >
-                Modifier mes Informations Personnelles
-              </button>
+              {/* Boutons d'édition du profil et securite identifiants */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '8px' }}>
+                <button
+                  className="dash-bottom-action-btn"
+                  style={{ flex: 1, minWidth: '240px', marginTop: 0 }}
+                  onClick={() => setShowEditProfileModal(true)}
+                >
+                  Modifier mes Informations Personnelles
+                </button>
+                <button
+                  className="dash-bottom-action-btn"
+                  style={{
+                    flex: 1,
+                    minWidth: '240px',
+                    marginTop: 0,
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    borderColor: '#38bdf8',
+                    color: '#38bdf8'
+                  }}
+                  onClick={() => setShowCredentialModal(true)}
+                >
+                  Modifier Email / Mot de Passe (Demande Admin)
+                </button>
+              </div>
             </>
           )}
 
@@ -3524,6 +3549,21 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         onClose={() => setShowEditProfileModal(false)}
         user={user}
         onSaved={handleProfileSaved}
+        showToast={showToast}
+        onOpenCredentialRequest={() => setShowCredentialModal(true)}
+      />
+
+      {/* MODAL : DEMANDE MODIFICATION EMAIL / MOT DE PASSE AVEC DOUBLE VERIFICATION */}
+      <PlayerCredentialRequestModal
+        isOpen={showCredentialModal}
+        onClose={() => setShowCredentialModal(false)}
+        user={user}
+        onUserUpdated={(updatedUser) => {
+          if (updatedUser && user) {
+            updateUser?.({ ...user, ...updatedUser });
+          }
+          fetchPlayerData();
+        }}
         showToast={showToast}
       />
 

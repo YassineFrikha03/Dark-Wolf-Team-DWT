@@ -19,7 +19,10 @@ const {
   adminNewOrderAlertTemplate,
   matchInvitationTemplate,
   matchStatusUpdateTemplate,
-  giftWinnerTemplate
+  giftWinnerTemplate,
+  credentialOldEmailCodeTemplate,
+  credentialNewEmailInviteTemplate,
+  credentialChangedAlertTemplate
 } = require('../utils/emailTemplates');
 
 let transporter = null;
@@ -375,11 +378,90 @@ const sendMatchStatusUpdateEmail = async ({ to, gamertag, match, statusKind, rea
 const sendGiftWinnerEmail = async ({ to, gamertag, gift, ruleLabel, rewardLabel }) => {
   if (!to) return { success: false, skipped: true };
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
-  const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
+  const playerSpaceUrl = `${frontendUrl}/espace-joueur`;
   const html = giftWinnerTemplate({ gamertag, gift, ruleLabel, rewardLabel, playerSpaceUrl });
   return await sendEmail({
     to,
     subject: `[DWT Gifts] Felicitation ${gamertag} : #1 (${ruleLabel}) - ${gift?.monthLabel || ''}`,
+    html
+  });
+};
+
+// 19. Code de verification envoye a l'ANCIEN email (verifier que c'est bien le membre)
+const sendCredentialOldEmailCodeEmail = async ({
+  to,
+  gamertag,
+  oldEmail,
+  requestedNewEmail,
+  requestType,
+  code
+}) => {
+  if (!to) return { success: false, skipped: true };
+  const html = credentialOldEmailCodeTemplate({
+    gamertag,
+    oldEmail,
+    requestedNewEmail,
+    requestType,
+    code
+  });
+  return await sendEmail({
+    to,
+    subject: `[DWT Securite] Code de verification (Ancien Email) : ${code}`,
+    html
+  });
+};
+
+// 20. Envoi du Nouveau Mot de Passe genere + verification au NOUVEL email
+const sendCredentialNewEmailInviteEmail = async ({
+  to,
+  gamertag,
+  oldEmail,
+  newEmail,
+  requestType,
+  generatedPassword,
+  verificationCode,
+  requestId,
+  verificationToken
+}) => {
+  if (!to) return { success: false, skipped: true };
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
+  const verificationUrl = `${frontendUrl}/espace-joueur?verifyCredentialToken=${encodeURIComponent(
+    verificationToken || ''
+  )}&requestId=${encodeURIComponent(requestId || '')}`;
+  const html = credentialNewEmailInviteTemplate({
+    gamertag,
+    oldEmail,
+    newEmail,
+    requestType,
+    generatedPassword,
+    verificationCode,
+    verificationUrl
+  });
+  return await sendEmail({
+    to,
+    subject: `[DWT Securite] Nouveau Mot de Passe & Verification Nouvel Email (${gamertag})`,
+    html
+  });
+};
+
+// 21. Confirmation finale de mise a jour des identifiants
+const sendCredentialChangedAlertEmail = async ({
+  to,
+  gamertag,
+  oldEmail,
+  newEmail,
+  requestType
+}) => {
+  if (!to) return { success: false, skipped: true };
+  const html = credentialChangedAlertTemplate({
+    gamertag,
+    oldEmail,
+    newEmail,
+    requestType
+  });
+  return await sendEmail({
+    to,
+    subject: `[DWT Securite] Identifiants mis a jour (${gamertag})`,
     html
   });
 };
@@ -405,5 +487,8 @@ module.exports = {
   sendOrderShippedEmail,
   sendMatchInvitationEmail,
   sendMatchStatusUpdateEmail,
-  sendGiftWinnerEmail
+  sendGiftWinnerEmail,
+  sendCredentialOldEmailCodeEmail,
+  sendCredentialNewEmailInviteEmail,
+  sendCredentialChangedAlertEmail
 };

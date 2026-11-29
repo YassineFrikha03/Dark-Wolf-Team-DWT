@@ -73,6 +73,7 @@ import SponsorsAdminSection from '../components/SponsorsAdminSection';
 import CustomizerModal from '../customizer/CustomizerModal';
 import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
 import GiftsAdminSection from '../components/GiftsAdminSection';
+import CredentialRequestsAdminSection from '../components/CredentialRequestsAdminSection';
 import MatchCandidatePicker from '../components/MatchCandidatePicker';
 import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -280,6 +281,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   // Notifications & Confirmations Cyber Design System
   const [notifications, setNotifications] = useState([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [pendingCredentialRequestsCount, setPendingCredentialRequestsCount] = useState(0);
   const [showNotifPopup, setShowNotifPopup] = useState(false);
   const notifRef = useRef(null);
 
@@ -600,6 +602,13 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       setConversations(convsRes.data?.conversations || []);
       setContactMessages(contactRes.data?.messages || []);
       setContactUnreadCount(contactRes.data?.unreadCount || 0);
+      API.get('/credential-requests?status=pending_admin')
+        .then((credRes) => {
+          if (credRes?.data?.success) {
+            setPendingCredentialRequestsCount(credRes.data.pendingAdminCount || 0);
+          }
+        })
+        .catch(() => {});
 
       // Si aucune conversation sélectionnée, présélectionner la première
       if (convsRes.data?.conversations?.length > 0 && !selectedUser) {
@@ -660,8 +669,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       Promise.all([
         API.get('/notifications').catch(() => null),
         API.get('/applications').catch(() => null),
-        API.get('/contact').catch(() => null)
-      ]).then(([notifRes, appsRes, contactRes]) => {
+        API.get('/contact').catch(() => null),
+        API.get('/credential-requests?status=pending_admin').catch(() => null)
+      ]).then(([notifRes, appsRes, contactRes, credRes]) => {
         if (notifRes?.data?.success) {
           setNotifications(notifRes.data.notifications || []);
           setUnreadNotifCount(notifRes.data.unreadCount || 0);
@@ -672,6 +682,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
         if (contactRes?.data?.success) {
           setContactMessages(contactRes.data.messages || []);
           setContactUnreadCount(contactRes.data.unreadCount || 0);
+        }
+        if (credRes?.data?.success) {
+          setPendingCredentialRequestsCount(credRes.data.pendingAdminCount || 0);
         }
       }).catch(() => {});
     }, 10000);
@@ -892,7 +905,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       );
       setUnreadNotifCount(prev => Math.max(0, prev - 1));
 
-      if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
+      if (notif.type === 'credential_change' || notif.metadata?.credentialRequestId) {
+        setActiveNav('Securite & Acces');
+      } else if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
         setActiveNav('Planification Gifts');
       } else if (notif.type === 'match_update' || notif.metadata?.matchId) {
         setActiveNav('Tournois & Matchs');
@@ -2672,6 +2687,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     { label: 'Tableau de Bord', icon: <LayoutDashboard size={18} /> },
     { label: 'Recrutement & Tests', icon: <UserCheck size={18} />, badge: pendingAppsCount },
     { label: 'Gestion des Joueurs', icon: <Users size={18} /> },
+    { label: 'Securite & Acces', icon: <ShieldCheck size={18} />, badge: pendingCredentialRequestsCount || undefined },
     { label: 'Tournois', icon: <Trophy size={18} /> },
     { label: 'Analyses & Highlights', icon: <Film size={18} />, badge: totalHighlightsCount || undefined },
     { label: 'Planification Gifts', icon: <Gift size={18} /> },
@@ -6513,6 +6529,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 onRefreshMatches={refreshMatchesOnly}
                 showToast={showToast}
                 openConfirm={openConfirm}
+              />
+            </SectionErrorBoundary>
+          )}
+
+          {/* TAB: SECURITE & ACCES (DEMANDES EMAIL / MOT DE PASSE) */}
+          {activeNav === 'Securite & Acces' && (
+            <SectionErrorBoundary sectionName="Securite & Acces" onReset={fetchAllData}>
+              <CredentialRequestsAdminSection
+                showToast={showToast}
+                onPendingCountChange={setPendingCredentialRequestsCount}
               />
             </SectionErrorBoundary>
           )}
