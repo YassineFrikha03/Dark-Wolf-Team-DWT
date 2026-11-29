@@ -1,10 +1,20 @@
 {
+  "watch": [
+    "server.js",
+    "config/",
+    "controllers/",
+    "middlewares/",
+    "models/",
+    "routes/",
+    "utils/"
+  ],
   "ignore": [
     "uploads/",
-    "uploads/*",
+    "uploads/**",
     "*.mp4",
     "*.webm",
     "*.mkv",
+    "*.txt",
     "*.log"
   ]
 }

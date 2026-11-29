@@ -497,10 +497,13 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   const momentWindows = [];
   if (usableMoments.length >= 2) {
     usableMoments.forEach((act, idx) => {
-      const before = act.windowBefore || (isFootballCategory ? 8 : 5);
-      const scaleLead = momentClipSec >= before + 4 ? before : Math.round(momentClipSec * (isFootballCategory ? 0.55 : 0.4));
-      const startSec = Math.max(0, Math.min(totalDurationSec - momentClipSec, Math.round(act.time - scaleLead)));
-      const endSec = Math.min(totalDurationSec, startSec + momentClipSec);
+      const targetDur = act.clipDuration || Math.min(isFootballCategory ? 13 : 10, momentClipSec);
+      const rawStart = typeof act.clipStart === 'number'
+        ? act.clipStart
+        : Math.max(0, Math.round(act.time - (act.windowBefore || (isFootballCategory ? 5 : 4))));
+      const prevEnd = momentWindows.length > 0 ? momentWindows[momentWindows.length - 1].endSeconds : 0;
+      const startSec = Math.max(prevEnd, Math.min(totalDurationSec - targetDur, rawStart));
+      const endSec = Math.min(totalDurationSec, startSec + targetDur);
       const durSec = Math.max(1, endSec - startSec);
       const fallbackLabel =
         momentPhaseNames[Math.min(momentPhaseNames.length - 1, Math.round((idx / Math.max(1, usableMoments.length - 1)) * (momentPhaseNames.length - 1)))];
