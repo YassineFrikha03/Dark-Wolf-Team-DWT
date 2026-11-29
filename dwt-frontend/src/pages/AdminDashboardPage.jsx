@@ -62,7 +62,8 @@ import {
   Monitor,
   ShieldCheck,
   Ban,
-  XCircle
+  XCircle,
+  Gift
 } from 'lucide-react';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberConfirmModal } from '../components/CyberConfirmModal';
@@ -71,6 +72,7 @@ import CustomGearAdminSection from '../components/CustomGearAdminSection';
 import SponsorsAdminSection from '../components/SponsorsAdminSection';
 import CustomizerModal from '../customizer/CustomizerModal';
 import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
+import GiftsAdminSection from '../components/GiftsAdminSection';
 import MatchCandidatePicker from '../components/MatchCandidatePicker';
 import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -890,7 +892,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       );
       setUnreadNotifCount(prev => Math.max(0, prev - 1));
 
-      if (notif.type === 'match_update' || notif.metadata?.matchId) {
+      if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
+        setActiveNav('Planification Gifts');
+      } else if (notif.type === 'match_update' || notif.metadata?.matchId) {
         setActiveNav('Tournois & Matchs');
       } else if (notif.metadata?.applicationId || notif.title?.includes('Candidature')) {
         setActiveNav('Recrutement & Tests');
@@ -2670,6 +2674,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     { label: 'Gestion des Joueurs', icon: <Users size={18} /> },
     { label: 'Tournois', icon: <Trophy size={18} /> },
     { label: 'Analyses & Highlights', icon: <Film size={18} />, badge: totalHighlightsCount || undefined },
+    { label: 'Planification Gifts', icon: <Gift size={18} /> },
     { label: 'Compte à Rebours', icon: <Timer size={18} />, badge: activeCountdown?.isActive ? 'Actif' : undefined },
     { label: 'Affiches Cinématiques', icon: <SlidersHorizontal size={18} />, badge: slidesList.length },
     { label: 'Sponsors & Marques', icon: <Shield size={18} /> },
@@ -6506,6 +6511,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
               <MatchHighlightsAdminSection
                 matches={matches}
                 onRefreshMatches={refreshMatchesOnly}
+                showToast={showToast}
+                openConfirm={openConfirm}
+              />
+            </SectionErrorBoundary>
+          )}
+
+          {/* TAB: PLANIFICATION GIFTS & RÉCOMPENSES */}
+          {activeNav === 'Planification Gifts' && (
+            <SectionErrorBoundary sectionName="Planification Gifts" onReset={fetchAllData}>
+              <GiftsAdminSection
                 showToast={showToast}
                 openConfirm={openConfirm}
               />

@@ -694,6 +694,27 @@ const matchStatusUpdateTemplate = ({ gamertag, match, statusKind, reason, player
   );
 };
 
+// 18. Vainqueur Gift Mensuel / Quetes
+const giftWinnerTemplate = ({ gamertag, gift, ruleLabel, rewardLabel, playerSpaceUrl }) => {
+  const content = `
+    <h2 style="color: #f59e0b;">Felicitations ! Recompense Officielle Dark Wolf Team</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>L'administration de la Dark Wolf Team a officiellement publie les resultats des Gifts pour <strong>${gift?.monthLabel || gift?.monthKey}</strong>.</p>
+    <div class="info-box">
+      <p style="margin: 5px 0;"><strong>Titre de la campagne :</strong> ${gift?.title || 'Gift Mensuel DWT'}</p>
+      <p style="margin: 5px 0;"><strong>Classement remporte :</strong> <span class="accent">${ruleLabel}</span></p>
+      <p style="margin: 5px 0;"><strong>Cadeau / Recompense :</strong> <strong>${rewardLabel}</strong></p>
+      <p style="margin: 5px 0;"><strong>Bonus Meute :</strong> +${gift?.bonusPoints || 0} Points & +${gift?.bonusXP || 0} XP</p>
+      ${gift?.description ? `<p style="margin: 5px 0;"><strong>Details :</strong> ${gift.description}</p>` : ''}
+    </div>
+    <p>Rendez-vous dans votre <strong>Espace Joueur</strong> pour reclamer votre recompense officielle :</p>
+    <div style="text-align: center; margin-top: 22px;">
+      <a href="${playerSpaceUrl}" class="cta-btn">Reclamer mon Gift</a>
+    </div>
+  `;
+  return baseEmailWrapper(`Vous etes #1 (${ruleLabel}) - Gift ${gift?.monthLabel || ''}`, content);
+};
+
 module.exports = {
   recruitmentInviteTemplate,
   applicationSubmittedTemplate,
@@ -713,5 +734,6 @@ module.exports = {
   orderShippedTemplate,
   adminNewOrderAlertTemplate,
   matchInvitationTemplate,
-  matchStatusUpdateTemplate
+  matchStatusUpdateTemplate,
+  giftWinnerTemplate
 };

@@ -18,7 +18,8 @@ const {
   orderShippedTemplate,
   adminNewOrderAlertTemplate,
   matchInvitationTemplate,
-  matchStatusUpdateTemplate
+  matchStatusUpdateTemplate,
+  giftWinnerTemplate
 } = require('../utils/emailTemplates');
 
 let transporter = null;
@@ -370,6 +371,19 @@ const sendMatchStatusUpdateEmail = async ({ to, gamertag, match, statusKind, rea
   });
 };
 
+// 18. Annonce officielle Gift vainqueur #1
+const sendGiftWinnerEmail = async ({ to, gamertag, gift, ruleLabel, rewardLabel }) => {
+  if (!to) return { success: false, skipped: true };
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
+  const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
+  const html = giftWinnerTemplate({ gamertag, gift, ruleLabel, rewardLabel, playerSpaceUrl });
+  return await sendEmail({
+    to,
+    subject: `[DWT Gifts] Felicitation ${gamertag} : #1 (${ruleLabel}) - ${gift?.monthLabel || ''}`,
+    html
+  });
+};
+
 module.exports = {
   sendEmail,
   sendRecruitmentInviteEmail,
@@ -390,5 +404,6 @@ module.exports = {
   sendAdminNewOrderAlert,
   sendOrderShippedEmail,
   sendMatchInvitationEmail,
-  sendMatchStatusUpdateEmail
+  sendMatchStatusUpdateEmail,
+  sendGiftWinnerEmail
 };

@@ -47,7 +47,8 @@ import {
   Zap,
   ShieldCheck,
   AlertTriangle,
-  Edit3
+  Edit3,
+  Gift
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
@@ -55,6 +56,7 @@ import { CyberToast } from '../components/CyberToast';
 import LiveMatchModal from '../components/LiveMatchModal';
 import MemberActivitiesSection from '../components/MemberActivitiesSection';
 import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
+import PlayerGiftsShowcaseCard from '../components/PlayerGiftsShowcaseCard';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { computeUnifiedNicknameCheck } from '../utils/nicknamePolicy';
@@ -94,6 +96,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const [leaderboard, setLeaderboard] = useState([]);
   const [missionsData, setMissionsData] = useState(null);
   const [activitiesData, setActivitiesData] = useState(null);
+  const [publishedGifts, setPublishedGifts] = useState([]);
+  const [giftRankings, setGiftRankings] = useState(null);
   const [predictionInputs, setPredictionInputs] = useState({});
   const [submittingPred, setSubmittingPred] = useState({});
   const [rosterPlayers, setRosterPlayers] = useState([]);
@@ -189,6 +193,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         leaderRes,
         missionsRes,
         activitiesRes,
+        giftsRes,
+        giftRankingsRes,
         profileRes,
         myPredRes,
         notifRes
@@ -201,6 +207,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         API.get('/predictions/leaderboard').catch(() => ({ data: { leaderboard: [] } })),
         API.get('/missions/weekly').catch(() => ({ data: null })),
         API.get('/missions/activities').catch(() => ({ data: null })),
+        API.get('/gifts').catch(() => ({ data: { gifts: [] } })),
+        API.get('/gifts/rankings').catch(() => ({ data: null })),
         API.get('/wolfpack/profile').catch(() => ({ data: null })),
         API.get('/predictions/my').catch(() => ({ data: { predictions: [] } })),
         API.get('/notifications').catch(() => ({ data: { notifications: [], unreadCount: 0 } }))
@@ -213,6 +221,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setLeaderboard(leaderRes.data?.leaderboard || []);
       setMissionsData(missionsRes.data || null);
       setActivitiesData(activitiesRes.data || null);
+      setPublishedGifts(giftsRes.data?.gifts || []);
+      setGiftRankings(giftRankingsRes.data?.success ? giftRankingsRes.data : null);
       if (profileRes.data?.profile) setWolfProfile(profileRes.data.profile);
       setMyPredictions(myPredRes.data?.predictions || []);
       setNotifications(notifRes.data?.notifications || []);
@@ -255,14 +265,18 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
   const refreshMissionsAndActivities = async () => {
     try {
-      const [missRes, actRes, profRes] = await Promise.all([
+      const [missRes, actRes, profRes, giftsRes, gRankRes] = await Promise.all([
         API.get('/missions/weekly').catch(() => null),
         API.get('/missions/activities').catch(() => null),
-        API.get('/wolfpack/profile').catch(() => null)
+        API.get('/wolfpack/profile').catch(() => null),
+        API.get('/gifts').catch(() => null),
+        API.get('/gifts/rankings').catch(() => null)
       ]);
       if (missRes?.data) setMissionsData(missRes.data);
       if (actRes?.data) setActivitiesData(actRes.data);
       if (profRes?.data?.profile) setWolfProfile(profRes.data.profile);
+      if (giftsRes?.data?.gifts) setPublishedGifts(giftsRes.data.gifts);
+      if (gRankRes?.data?.success) setGiftRankings(gRankRes.data);
     } catch (err) {
       // Ignore refresh failure
     }
@@ -275,11 +289,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     const onMissionsUpdated = () => {
       refreshMissionsAndActivities();
     };
+    const onGiftsUpdated = () => {
+      refreshMissionsAndActivities();
+    };
     window.addEventListener('dwt_matches_updated', onMatchesUpdated);
     window.addEventListener('dwt_missions_updated', onMissionsUpdated);
+    window.addEventListener('dwt_gifts_updated', onGiftsUpdated);
     return () => {
       window.removeEventListener('dwt_matches_updated', onMatchesUpdated);
       window.removeEventListener('dwt_missions_updated', onMissionsUpdated);
+      window.removeEventListener('dwt_gifts_updated', onGiftsUpdated);
     };
   }, []);
 
@@ -549,6 +568,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         if (res.data?.success) {
           setNotifications(res.data.notifications || []);
           setUnreadNotifCount(res.data.unreadCount || 0);
+          if ((res.data.notifications || []).some((n) => n.type === 'gift_announcement' && !n.isRead)) {
+            API.get('/gifts').then((gRes) => {
+              if (gRes.data?.gifts) setPublishedGifts(gRes.data.gifts);
+            }).catch(() => {});
+          }
         }
       } catch (_) {}
     };
@@ -566,7 +590,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setUnreadNotifCount((prev) => Math.max(0, prev - 1));
 
       // Navigation contextuelle
-      if (notif.type === 'match_invite' || notif.type === 'match_update') {
+      if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
+        setActiveNav('Classement');
+      } else if (notif.type === 'match_invite' || notif.type === 'match_update') {
         setActiveNav('Mes Matchs');
       } else if (notif.type === 'message' || notif.title?.includes('Message') || notif.title?.includes('Staff')) {
         setActiveNav('Messagerie Staff');
@@ -968,6 +994,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   {myPendingInvites.length}
                 </span>
               )}
+              {item.label === 'Classement' && publishedGifts.length > 0 && (
+                <span style={{ marginLeft: 'auto', background: '#f59e0b', color: '#05070c', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '900' }}>
+                  {publishedGifts.length}
+                </span>
+              )}
               {item.label === 'Quêtes' && missionsData && missionsData.completedCount < missionsData.totalMissions && (
                 <span style={{ marginLeft: 'auto', background: '#e60000', color: '#fff', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '800' }}>
                   {missionsData.totalMissions - missionsData.completedCount}
@@ -1066,7 +1097,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           title="Cliquer pour voir et marquer comme lu"
                         >
                           <div style={{ marginTop: '2px', flexShrink: 0 }}>
-                            {n.type === 'match_invite' || n.type === 'match_update' ? (
+                            {n.type === 'gift_announcement' ? (
+                              <Gift size={18} color="#f59e0b" />
+                            ) : n.type === 'match_invite' || n.type === 'match_update' ? (
                               <Calendar size={18} color="#22c55e" />
                             ) : n.type === 'message' ? (
                               <MessageSquare size={18} color="#38bdf8" />
@@ -1251,6 +1284,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               ========================================================================= */}
           {activeNav === 'Mon Profil' && (
             <>
+              {/* Annonces Officielles Gifts & Récompenses Publiées */}
+              <PlayerGiftsShowcaseCard
+                user={user}
+                publishedGifts={publishedGifts}
+                giftRankings={giftRankings}
+                onGiftClaimed={refreshMissionsAndActivities}
+                showToast={showToast}
+                compact
+              />
+
               {/* Convocations & Invitations de Matchs Envoyées par l'Admin */}
               {myInvitedMatches.length > 0 && (
                 <div className="dash-card" style={{ borderColor: myPendingInvites.length > 0 ? 'rgba(34, 197, 94, 0.5)' : undefined }}>
@@ -1923,6 +1966,13 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               ========================================================================= */}
           {activeNav === 'Classement' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <PlayerGiftsShowcaseCard
+                user={user}
+                publishedGifts={publishedGifts}
+                giftRankings={giftRankings}
+                onGiftClaimed={refreshMissionsAndActivities}
+                showToast={showToast}
+              />
               <div className="dash-card">
                 <div className="dash-card-header">
                   <span className="dash-card-title">Classement de la Meute • Saison 2026</span>
@@ -2036,6 +2086,14 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               ========================================================================= */}
           {activeNav === 'Quêtes' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <PlayerGiftsShowcaseCard
+                user={user}
+                publishedGifts={publishedGifts}
+                giftRankings={giftRankings}
+                onGiftClaimed={refreshMissionsAndActivities}
+                showToast={showToast}
+                compact
+              />
               <div className="dash-card">
                 <div className="dash-card-header">
                   <span className="dash-card-title">Quêtes Hebdomadaires de la Meute</span>

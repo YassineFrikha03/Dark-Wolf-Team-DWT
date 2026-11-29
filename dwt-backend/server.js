@@ -86,6 +86,7 @@ const couponRoutes = require('./routes/couponRoutes');
 const customGearRoutes = require('./routes/customGearRoutes');
 const sponsorRoutes = require('./routes/sponsorRoutes');
 const highlightRoutes = require('./routes/highlightRoutes');
+const giftRoutes = require('./routes/giftRoutes');
 
 // Montage des routes d'API
 app.use('/api/auth', authRoutes);
@@ -115,6 +116,7 @@ app.use('/api/countdown', countdownRoutes);
 app.use('/api/coupons', couponRoutes);
 app.use('/api/custom-gear', customGearRoutes);
 app.use('/api/highlights', highlightRoutes);
+app.use('/api/gifts', giftRoutes);
 
 // Route d'accueil & de santé de l'API
 app.get('/', (req, res) => {
