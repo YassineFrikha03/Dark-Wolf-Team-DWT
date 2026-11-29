@@ -30,19 +30,23 @@ const getTeamOverviewStats = async (req, res, next) => {
       User.countDocuments({ isActive: true })
     ]);
 
-    // Calcul victoires / défaites
+    // Calcul victoires / défaites uniquement sur les matchs joués contre un adversaire avec score enregistré
     let wins = 0;
     let losses = 0;
     let draws = 0;
+    let scoredMatchesCount = 0;
 
     finishedMatches.forEach((m) => {
-      if (m.scoreDWT > m.scoreOpponent) wins++;
-      else if (m.scoreDWT < m.scoreOpponent) losses++;
-      else draws++;
+      if (m.hasOpponent !== false && typeof m.scoreDWT === 'number' && typeof m.scoreOpponent === 'number') {
+        scoredMatchesCount++;
+        if (m.scoreDWT > m.scoreOpponent) wins++;
+        else if (m.scoreDWT < m.scoreOpponent) losses++;
+        else draws++;
+      }
     });
 
     const totalMatchesPlayed = finishedMatches.length;
-    const winRate = totalMatchesPlayed > 0 ? Math.round((wins / totalMatchesPlayed) * 100) : 0;
+    const winRate = scoredMatchesCount > 0 ? Math.round((wins / scoredMatchesCount) * 100) : 0;
 
     res.status(200).json({
       success: true,

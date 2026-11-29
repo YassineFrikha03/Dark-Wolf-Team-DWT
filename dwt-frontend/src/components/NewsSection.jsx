@@ -3,7 +3,7 @@ import { getImageUrl } from '../utils/imageUrl';
 import NewsDetailModal from './NewsDetailModal';
 import LiveMatchModal from './LiveMatchModal';
 import { BookOpen } from 'lucide-react';
-import { getGameScoringConfig } from '../utils/gameStatsLabels';
+import { hasMatchOpponent, hasMatchScore, formatMatchScore } from '../utils/gameStatsLabels';
 
 const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
   const mstripRef = useRef(null);
@@ -204,8 +204,11 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
           <div className="mstrip" id="mstrip" ref={mstripRef}>
             {matches.filter((m) => m.status !== 'cancelled').map((m, i) => {
               const isLive = m.status === 'live' || m.isLive;
-              const oppName = m.opponent || m.t2 || 'Rival';
-              const oppCode = oppName.slice(0, 3).toUpperCase();
+              const hasOpp = hasMatchOpponent(m);
+              const oppName = hasOpp ? (m.opponent || m.t2) : (m.matchMode === 'internal_scrim' ? 'Scrim Interne' : 'Lobby Multi-Équipes');
+              const oppCode = hasOpp ? oppName.slice(0, 3).toUpperCase() : 'LOB';
+              const showScore = (isLive || m.status === 'finished') && hasMatchScore(m);
+              const scoreText = showScore ? formatMatchScore(m) : (hasOpp ? 'VS' : 'OPEN');
               const dateText = m.matchDate
                 ? new Date(m.matchDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) +
                   ' · ' +
@@ -252,9 +255,7 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
                       <div className="mtn">Dark Wolf</div>
                     </div>
                     <div className="mvs">
-                      {(isLive || m.status === 'finished') && getGameScoringConfig(m.game).hasScore
-                        ? `${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0}`
-                        : 'VS'}
+                      {scoreText}
                     </div>
                     <div className="mteam">
                       <div className="mlogo" style={{ background: 'var(--gray2)' }}>

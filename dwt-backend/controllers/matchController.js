@@ -10,6 +10,10 @@ const { saveFileToGridFS } = require('../utils/gridfsStorage');
 const { syncMatchHighlightsToCollection } = require('./highlightController');
 const {
   getPresetForGame,
+  getEffectiveOpponentLabel,
+  formatMatchOpponentDisplay,
+  isScoreActiveForMatch,
+  normalizeMatchOpponentAndScore,
   resolveMatchPlayers,
   buildRoundsOrMapsForGame,
   buildPlayerStatsForMatch
@@ -100,11 +104,17 @@ const getMatchById = async (req, res, next) => {
 const createMatch = async (req, res, next) => {
   try {
     const payload = { ...req.body };
-    const gamePreset = getPresetForGame(payload.game);
-    if (!gamePreset.hasScore) {
-      payload.scoreDWT = 0;
-      payload.scoreOpponent = 0;
+    const norm = normalizeMatchOpponentAndScore(payload);
+    if (norm.error) {
+      return res.status(400).json({ success: false, message: norm.error });
     }
+    payload.matchMode = norm.matchMode;
+    payload.hasOpponent = norm.hasOpponent;
+    payload.opponent = norm.opponent;
+    payload.scoreEnabled = norm.scoreEnabled;
+    payload.scoreDWT = norm.scoreDWT;
+    payload.scoreOpponent = norm.scoreOpponent;
+    payload.placement = norm.placement;
 
     const rawInvites = Array.isArray(payload.invitedPlayers) ? payload.invitedPlayers : [];
     const resolvedInvites = await resolveInvitedCandidates(rawInvites, []);
@@ -217,15 +227,19 @@ const notifyMatchParticipantsOnFinish = async (match) => {
       if (existing) continue;
 
       const notifPreset = getPresetForGame(match.game);
-      const scoreInfoText = notifPreset.hasScore
-        ? ` (${match.scoreDWT ?? 0}-${match.scoreOpponent ?? 0})`
+      const hasActiveScore = isScoreActiveForMatch(match, notifPreset);
+      const matchDisplay = formatMatchOpponentDisplay(match);
+      const scoreInfoText = hasActiveScore
+        ? (match.hasOpponent !== false && typeof match.scoreOpponent === 'number'
+            ? ` (${match.scoreDWT ?? 0}-${match.scoreOpponent})`
+            : ` (${match.scoreDWT ?? 0} ${notifPreset.scoreUnit}${match.placement ? ` - ${match.placement}` : ''})`)
         : ` (${match.game})`;
 
       await Notification.create({
         recipient: u._id,
         recipientRole: 'user',
         type: 'system',
-        title: `Match terminé : DWT vs ${match.opponent} (${match.game})`,
+        title: `Match terminé : ${matchDisplay} (${match.game})`,
         message: `Votre replay complet et vos statistiques personnelles du match${scoreInfoText} sont disponibles dans votre Espace Joueur.`,
         metadata: {
           matchId: String(match._id),
@@ -272,9 +286,40 @@ const updateMatch = async (req, res, next) => {
 
     const effectiveGame = typeof req.body.game === 'string' ? req.body.game : existingMatch.game;
     const gamePreset = getPresetForGame(effectiveGame);
-    if (!gamePreset.hasScore) {
-      setFields.scoreDWT = 0;
-      setFields.scoreOpponent = 0;
+
+    const scoreOrModeTouched =
+      req.body.scoreEnabled !== undefined ||
+      req.body.scoreDWT !== undefined ||
+      req.body.scoreOpponent !== undefined ||
+      req.body.hasOpponent !== undefined ||
+      req.body.matchMode !== undefined ||
+      req.body.opponent !== undefined ||
+      req.body.placement !== undefined ||
+      req.body.game !== undefined;
+
+    if (scoreOrModeTouched) {
+      const mergedNormInput = {
+        game: effectiveGame,
+        format: req.body.format ?? existingMatch.format,
+        matchMode: req.body.matchMode ?? existingMatch.matchMode,
+        hasOpponent: req.body.hasOpponent ?? existingMatch.hasOpponent,
+        opponent: req.body.opponent ?? existingMatch.opponent,
+        scoreEnabled: req.body.scoreEnabled ?? existingMatch.scoreEnabled,
+        scoreDWT: req.body.scoreDWT !== undefined ? req.body.scoreDWT : existingMatch.scoreDWT,
+        scoreOpponent: req.body.scoreOpponent !== undefined ? req.body.scoreOpponent : existingMatch.scoreOpponent,
+        placement: req.body.placement ?? existingMatch.placement
+      };
+      const norm = normalizeMatchOpponentAndScore(mergedNormInput);
+      if (norm.error) {
+        return res.status(400).json({ success: false, message: norm.error });
+      }
+      setFields.matchMode = norm.matchMode;
+      setFields.hasOpponent = norm.hasOpponent;
+      setFields.opponent = norm.opponent;
+      setFields.scoreEnabled = norm.scoreEnabled;
+      setFields.scoreDWT = norm.scoreDWT;
+      setFields.scoreOpponent = norm.scoreOpponent;
+      setFields.placement = norm.placement;
     }
 
     let newlyAddedInvites = [];
@@ -349,11 +394,13 @@ const updateMatch = async (req, res, next) => {
       }
     } else if (metaFieldsChanged && match.analysis && Array.isArray(match.analysis.highlights) && match.analysis.highlights.length > 0) {
       // Actualiser immédiatement stats, périodes et joueurs alignés sans relancer FFmpeg
-      const opponentName = match.opponent || 'Adversaire';
+      const hasOpp = match.hasOpponent !== false && Boolean(String(match.opponent || '').trim());
+      const opponentName = getEffectiveOpponentLabel(match);
       const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
       const { rosterNames, roleMap } = await resolveMatchPlayers(match, Player, gamePreset);
-      const realScoreDWT = gamePreset.hasScore && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
-      const realScoreOpp = gamePreset.hasScore && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
+      const hasScoreActive = isScoreActiveForMatch(match, gamePreset);
+      const realScoreDWT = hasScoreActive && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
+      const realScoreOpp = hasScoreActive && hasOpp && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
 
       match.analysis.roundsOrMaps = buildRoundsOrMapsForGame({
         match,
@@ -361,7 +408,9 @@ const updateMatch = async (req, res, next) => {
         realScoreDWT,
         realScoreOpp,
         opponentName,
-        totalDurationSec: match.recordingDuration || 900
+        totalDurationSec: match.recordingDuration || 900,
+        hasScoreActive,
+        hasOpponent: hasOpp
       });
       const statsRes = buildPlayerStatsForMatch({
         dwtRosterNames: rosterNames,
@@ -370,15 +419,18 @@ const updateMatch = async (req, res, next) => {
         opponentTag,
         preset: gamePreset,
         realScoreDWT,
-        realScoreOpp
+        realScoreOpp,
+        hasOpponent: hasOpp
       });
       if (match.mvpVoting?.status === 'closed' && match.mvp) {
         const chosen = statsRes.playerStats.find((p) => p.team === 'DWT' && p.gamertag === match.mvp);
         if (chosen) chosen.mvpBadge = true;
       }
       match.analysis.playerStats = statsRes.playerStats;
-      const scoreSummaryText = gamePreset.hasScore ? `score ${realScoreDWT}-${realScoreOpp}, ` : '';
-      match.analysis.summary = `Résumé réel du match ${match.game} contre ${opponentName} (${scoreSummaryText}joueurs : ${rosterNames.join(', ')}, durée totale ${formatSecondsToMMSS(match.recordingDuration || 900)}). ${match.analysis.highlights.length} highlights générés.`;
+      const scoreSummaryText = hasScoreActive
+        ? (hasOpp ? `score ${realScoreDWT}-${realScoreOpp}, ` : `${realScoreDWT} ${gamePreset.scoreUnit}, `)
+        : '';
+      match.analysis.summary = `Résumé réel du match ${match.game} (${formatMatchOpponentDisplay(match)}) (${scoreSummaryText}joueurs : ${rosterNames.join(', ')}, durée totale ${formatSecondsToMMSS(match.recordingDuration || 900)}). ${match.analysis.highlights.length} highlights générés.`;
       match.markModified('analysis');
       await match.save();
       try {
@@ -542,7 +594,7 @@ const rsvpMatch = async (req, res, next) => {
         title: isAccept
           ? `Confirmation Match : ${playerGamertag} a ACCEPTÉ`
           : `Refus Match : ${playerGamertag} a DÉCLINÉ`,
-        message: `${playerGamertag} a ${isAccept ? 'accepté' : 'décliné'} l'invitation pour ${match.game} (DWT vs ${match.opponent}). Confirmés : ${acceptedCount}/${totalInvited || match.confirmedPlayers.length}.`,
+        message: `${playerGamertag} a ${isAccept ? 'accepté' : 'décliné'} l'invitation pour ${match.game} (${formatMatchOpponentDisplay(match)}). Confirmés : ${acceptedCount}/${totalInvited || match.confirmedPlayers.length}.`,
         metadata: {
           matchId: String(match._id),
           playerGamertag,
@@ -705,7 +757,9 @@ const formatSecondsToMMSS = (sec = 0) => {
 // Helper interne réutilisable : générer et sauvegarder l'analyse complète et les 2-3 highlights d'un match
 const buildAndSaveAnalysis = async (match, options = {}) => {
   const preset = getPresetForGame(match.game);
-  const opponentName = match.opponent || 'Adversaire';
+  const hasOpp = match.hasOpponent !== false && Boolean(String(match.opponent || '').trim());
+  const hasScoreActive = isScoreActiveForMatch(match, preset);
+  const opponentName = getEffectiveOpponentLabel(match);
   const opponentTag = opponentName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
 
   const isFootballCategory = preset.type === 'football' || preset.type === 'rocket';
@@ -886,8 +940,8 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     match.confirmedPlayers = [...dwtRosterNames];
   }
 
-  const realScoreDWT = preset.hasScore && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
-  const realScoreOpp = preset.hasScore && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
+  const realScoreDWT = hasScoreActive && typeof match.scoreDWT === 'number' ? match.scoreDWT : 0;
+  const realScoreOpp = hasScoreActive && hasOpp && typeof match.scoreOpponent === 'number' ? match.scoreOpponent : 0;
 
   const roundsOrMaps = buildRoundsOrMapsForGame({
     match,
@@ -895,7 +949,9 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     realScoreDWT,
     realScoreOpp,
     opponentName,
-    totalDurationSec
+    totalDurationSec,
+    hasScoreActive,
+    hasOpponent: hasOpp
   });
 
   const { playerStats, topRating, mvpPlayerName } = buildPlayerStatsForMatch({
@@ -905,7 +961,8 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     opponentTag,
     preset,
     realScoreDWT,
-    realScoreOpp
+    realScoreOpp,
+    hasOpponent: hasOpp
   });
 
   // Si le vote MVP est déjà clôturé, respecter le gagnant du vote ; sinon marquer uniquement si vote clos
@@ -1072,9 +1129,12 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
       rawBaseVideoUrl.includes('/uploads/') || /\.(mp4|webm|mkv|mov|m4v|ogg)(\?.*)?$/i.test(rawBaseVideoUrl);
 
     const cutTimestampSuffix = Date.now();
-    const hudOverlayText = preset.hasScore
-      ? `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`
-      : `DARK WOLF TEAM VS ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`;
+    const matchDispUpper = formatMatchOpponentDisplay(match).toUpperCase();
+    const hudOverlayText = hasScoreActive
+      ? (hasOpp
+          ? `DARK WOLF TEAM ${realScoreDWT} - ${realScoreOpp} ${opponentName.toUpperCase()} | ${match.game.toUpperCase()} HIGHLIGHTS`
+          : `DARK WOLF TEAM (${realScoreDWT} ${preset.scoreUnit.toUpperCase()}) | ${match.game.toUpperCase()} HIGHLIGHTS`)
+      : `${matchDispUpper} | ${match.game.toUpperCase()} HIGHLIGHTS`;
 
     // 1. Découper tous les moments d'action (du début à la fin du match) en MP4 720p30 optimisés
     const momentUrls = [];
@@ -1148,9 +1208,11 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
 
     const tourLabel = (match.tournamentName || 'DWT TOURNAMENT').toUpperCase();
     const gameLabel = (match.game || 'ESPORT').toUpperCase();
-    const matchHeaderTitle = preset.hasScore
-      ? `HIGHLIGHTS | ${tourLabel} : DWT (${realScoreDWT}) VS (${realScoreOpp}) ${opponentName.toUpperCase()} | ${gameLabel}`
-      : `HIGHLIGHTS | ${tourLabel} : DWT VS ${opponentName.toUpperCase()} | ${gameLabel}`;
+    const matchHeaderTitle = hasScoreActive
+      ? (hasOpp
+          ? `HIGHLIGHTS | ${tourLabel} : DWT (${realScoreDWT}) VS (${realScoreOpp}) ${opponentName.toUpperCase()} | ${gameLabel}`
+          : `HIGHLIGHTS | ${tourLabel} : ${matchDispUpper} (${realScoreDWT} ${preset.scoreUnit.toUpperCase()}) | ${gameLabel}`)
+      : `HIGHLIGHTS | ${tourLabel} : ${matchDispUpper} | ${gameLabel}`;
 
     const matchDateStr = match.matchDate
       ? new Date(match.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -1264,10 +1326,12 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
   // Sauvegarder dans le match : le MVP officiel est affiché uniquement une fois le vote clos
   match.mvp = isVoteClosed ? finalMvpName : '';
   const lineupSummaryText = dwtRosterNames.join(', ');
-  const scoreSummaryText = preset.hasScore ? `score ${realScoreDWT}-${realScoreOpp}, ` : '';
+  const scoreSummaryText = hasScoreActive
+    ? (hasOpp ? `score ${realScoreDWT}-${realScoreOpp}, ` : `${realScoreDWT} ${preset.scoreUnit}, `)
+    : '';
   match.analysis = {
     analyzedAt: new Date(),
-    summary: `Résumé réel du match ${match.game} contre ${opponentName} (${scoreSummaryText}joueurs : ${lineupSummaryText}, durée totale ${formatSecondsToMMSS(totalDurationSec)}). ${highlights.length} highlights générés.`,
+    summary: `Résumé réel du match ${match.game} (${formatMatchOpponentDisplay(match)}) (${scoreSummaryText}joueurs : ${lineupSummaryText}, durée totale ${formatSecondsToMMSS(totalDurationSec)}). ${highlights.length} highlights générés.`,
     mvp: {
       gamertag: isVoteClosed ? finalMvpName : '',
       rating: topRating,
@@ -1678,12 +1742,18 @@ const publishHighlight = async (req, res, next) => {
     let createdVideoId = null;
     let createdNewsId = null;
 
+    const matchTitleDisplay = formatMatchOpponentDisplay(match);
+    const effectiveOppLabel = getEffectiveOpponentLabel(match);
+    const hasOppPub = match.hasOpponent !== false && Boolean(String(match.opponent || '').trim());
+    const presetForPub = getPresetForGame(match.game);
+    const hasScorePub = isScoreActiveForMatch(match, presetForPub);
+
     // 1. Publication dans l'espace Vidéos (Video collection)
     if (publishToVideos) {
       const newVideo = await Video.create({
-        title: `${effectiveTitle} — DWT vs ${match.opponent}`,
+        title: `${effectiveTitle} — ${matchTitleDisplay}`,
         subtitle: `${match.game} (${match.tournamentName || 'Tournoi'}) • Extrait ${highlight.clipTimestamp || ''} (${highlight.duration || '05:00'})`,
-        description: highlight.description || `Extrait réel du match DWT vs ${match.opponent} réalisé par ${highlight.player}.`,
+        description: highlight.description || `Extrait réel du match ${matchTitleDisplay} réalisé par ${highlight.player}.`,
         category: 'match_highlight',
         videoUrl: effectiveVideoUrl,
         thumbnail: effectiveThumbnail,
@@ -1703,11 +1773,12 @@ const publishHighlight = async (req, res, next) => {
 
     // 2. Génération automatique de l'article de match (News collection) avec données 100% réelles
     if (publishToNews) {
-      const presetForNews = getPresetForGame(match.game);
-      const isFootball = presetForNews.type === 'football';
-      const newsResultLine = presetForNews.hasScore
-        ? `- **Score final** : Dark Wolf Team ${match.scoreDWT || 0} - ${match.scoreOpponent || 0} ${match.opponent}`
-        : `- **Mode** : ${match.game} — Combat & Survie (Escouade DWT vs ${match.opponent})`;
+      const isFootball = presetForPub.type === 'football';
+      const newsResultLine = hasScorePub
+        ? (hasOppPub
+            ? `- **Score final** : Dark Wolf Team ${match.scoreDWT ?? 0} - ${match.scoreOpponent ?? 0} ${effectiveOppLabel}`
+            : `- **Score / Résultat** : Dark Wolf Team — ${match.scoreDWT ?? 0} ${presetForPub.scoreUnit}${match.placement ? ` (${match.placement})` : ''}`)
+        : `- **Mode** : ${match.game} — ${matchTitleDisplay}`;
       const topPlayers = (match.analysis.playerStats || [])
         .filter((p) => p.team === 'DWT')
         .sort((a, b) => b.rating - a.rating);
@@ -1717,7 +1788,7 @@ const publishHighlight = async (req, res, next) => {
         .map((p) =>
           isFootball
             ? `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} but(s), ${p.assists} passe(s), note ${p.rating}/10`
-            : presetForNews.type === 'br_fps'
+            : presetForPub.type === 'br_fps'
             ? `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} éliminations, ${p.adr} dégâts, rating ${p.rating}`
             : `- ${p.gamertag} (${p.agentOrChampion}) : ${p.kills} / ${p.deaths} / ${p.assists}, rating ${p.rating}`
         )
@@ -1733,9 +1804,9 @@ const publishHighlight = async (req, res, next) => {
         ? match.mvp
         : 'Vote MVP en cours par les joueurs et spectateurs';
 
-      const articleContent = `## Compte-rendu officiel : Dark Wolf Team vs ${match.opponent}
+      const articleContent = `## Compte-rendu officiel : ${matchTitleDisplay}
 
-La Dark Wolf Team affrontait **${match.opponent}** le **${matchDateStr}** dans le cadre de **${match.tournamentName || 'Compétition Officielle'}** sur **${match.game}**.
+${hasOppPub ? `La Dark Wolf Team affrontait **${effectiveOppLabel}**` : `La Dark Wolf Team disputait une rencontre (${effectiveOppLabel})`} le **${matchDateStr}** dans le cadre de **${match.tournamentName || 'Compétition Officielle'}** sur **${match.game}**.
 
 ### Résultat et données réelles du match
 ${newsResultLine}
@@ -1753,9 +1824,9 @@ ${statsSummaryText}
 
 Retrouvez l'intégralité du replay et votez pour le MVP dans l'espace de visionnage officiel.`;
 
-      const rawNewsTitle = `[MATCH RECAP] DWT vs ${match.opponent} : ${effectiveTitle}`;
+      const rawNewsTitle = `[MATCH RECAP] ${matchTitleDisplay} : ${effectiveTitle}`;
       const safeNewsTitle = rawNewsTitle.length > 280 ? `${rawNewsTitle.slice(0, 277)}...` : rawNewsTitle;
-      const rawNewsSummary = `Retour d'analyse sur le match ${match.game} face à ${match.opponent}. Découverte du highlight de ${highlight.player} et statistiques complètes.`;
+      const rawNewsSummary = `Retour d'analyse sur le match ${match.game} (${matchTitleDisplay}). Découverte du highlight de ${highlight.player} et statistiques complètes.`;
       const safeNewsSummary = rawNewsSummary.length > 560 ? `${rawNewsSummary.slice(0, 557)}...` : rawNewsSummary;
 
       const newNews = await News.create({

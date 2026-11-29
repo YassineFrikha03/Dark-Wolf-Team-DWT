@@ -12,10 +12,19 @@ const matchSchema = new mongoose.Schema(
       required: [true, 'Le jeu est obligatoire'],
       trim: true
     },
+    matchMode: {
+      type: String,
+      enum: ['versus', 'multi_team', 'solo_ranked', 'internal_scrim'],
+      default: 'versus'
+    },
+    hasOpponent: {
+      type: Boolean,
+      default: true
+    },
     opponent: {
       type: String,
-      required: [true, "Le nom de l'équipe adverse est obligatoire"],
-      trim: true
+      trim: true,
+      default: ''
     },
     opponentLogo: {
       type: String,
@@ -27,7 +36,7 @@ const matchSchema = new mongoose.Schema(
     },
     format: {
       type: String,
-      default: 'BO3' // BO1, BO3, BO5
+      default: 'BO3' // BO1, BO3, BO5, Lobby, Tournoi
     },
     status: {
       type: String,
@@ -66,13 +75,22 @@ const matchSchema = new mongoose.Schema(
         emailSent: { type: Boolean, default: false }
       }
     ],
+    scoreEnabled: {
+      type: Boolean,
+      default: false
+    },
     scoreDWT: {
       type: Number,
-      default: 0
+      default: null
     },
     scoreOpponent: {
       type: Number,
-      default: 0
+      default: null
+    },
+    placement: {
+      type: String,
+      trim: true,
+      default: ''
     },
     streamUrl: {
       type: String,

@@ -2,6 +2,7 @@ const User = require('../models/User');
 const Player = require('../models/Player');
 const Application = require('../models/Application');
 const Notification = require('../models/Notification');
+const { formatMatchOpponentDisplay } = require('./gameScoringRules');
 const {
   sendMatchInvitationEmail,
   sendMatchStatusUpdateEmail
@@ -169,9 +170,10 @@ const dispatchMatchInvitations = async (match, targetEntries = []) => {
   }
 
   const dateLabel = formatMatchDateFr(match.matchDate);
+  const matchDisplay = formatMatchOpponentDisplay(match);
   const fullInfoText =
     `Convocation Match : ${match.tournamentName || 'Tournoi DWT'} | ` +
-    `${match.game} (Dark Wolf vs ${match.opponent}) | ` +
+    `${match.game} (${matchDisplay}) | ` +
     `Format : ${match.format || 'BO3'} | ` +
     `Date : ${dateLabel}` +
     `${match.notes ? ` | Consignes : ${match.notes}` : ''}. ` +
@@ -202,13 +204,15 @@ const dispatchMatchInvitations = async (match, targetEntries = []) => {
         recipient: targetUserId,
         recipientRole: 'user',
         type: 'match_invite',
-        title: `Convocation Match (${match.game}) : DWT vs ${match.opponent}`,
+        title: `Convocation Match (${match.game}) : ${matchDisplay}`,
         message: fullInfoText,
         metadata: {
           matchId: String(match._id),
           tournamentName: match.tournamentName || 'DWT Championship',
           game: match.game,
-          opponent: match.opponent,
+          hasOpponent: match.hasOpponent !== false,
+          opponent: match.opponent || '',
+          matchMode: match.matchMode || 'versus',
           matchDate: match.matchDate,
           format: match.format || 'BO3',
           broadcastMode: match.broadcastMode || 'native',
@@ -248,6 +252,7 @@ const notifyInvitedPlayersOfMatchDecision = async (match, statusKind, reason = '
     : invites.filter((i) => i.status === 'accepted');
 
   const dateLabel = formatMatchDateFr(match.matchDate);
+  const matchDisplay = formatMatchOpponentDisplay(match);
   let notificationsCreated = 0;
   let emailsSent = 0;
 
@@ -258,8 +263,8 @@ const notifyInvitedPlayersOfMatchDecision = async (match, statusKind, reason = '
         recipientRole: 'user',
         type: 'match_update',
         title: statusKind === 'cancelled'
-          ? `Match Annulé : DWT vs ${match.opponent} (${match.game})`
-          : `Match Validé & Confirmé : DWT vs ${match.opponent} (${match.game})`,
+          ? `Match Annulé : ${matchDisplay} (${match.game})`
+          : `Match Validé & Confirmé : ${matchDisplay} (${match.game})`,
         message: statusKind === 'cancelled'
           ? `Le match prévu le ${dateLabel} (${match.tournamentName}) a été annulé par l'administration.${reason ? ` Motif : ${reason}` : ''}`
           : `La feuille de match est validée pour le ${dateLabel} (${match.tournamentName}, ${match.format || 'BO3'}). Soyez prêt sur Discord et dans votre Espace Joueur.`,

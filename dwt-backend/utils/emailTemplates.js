@@ -621,6 +621,12 @@ const matchInvitationTemplate = ({ gamertag, match, originGame, playerSpaceUrl }
     ? match.invitedPlayers.map((p) => p.gamertag).join(', ')
     : 'Roster DWT';
 
+  const hasOpponent = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  const oppDisplay = hasOpponent
+    ? `Dark Wolf Team vs <strong>${match.opponent}</strong>`
+    : (match?.matchMode === 'internal_scrim' ? 'Session / Scrim Interne Dark Wolf Team' : 'Lobby Multi-Equipes / Competition Ouverte');
+  const subjectSuffix = hasOpponent ? `vs ${match.opponent}` : '(Multi-Equipes / Session)';
+
   const content = `
     <h2>Convocation Officielle de Match — Dark Wolf Team</h2>
     <p>Bonjour <strong>${gamertag}</strong>,</p>
@@ -628,7 +634,7 @@ const matchInvitationTemplate = ({ gamertag, match, originGame, playerSpaceUrl }
     <div class="info-box">
       <p style="margin: 5px 0;"><strong>Tournoi / Competition :</strong> ${match?.tournamentName || 'Tournoi Officiel DWT'}</p>
       <p style="margin: 5px 0;"><strong>Jeu :</strong> <span class="accent">${match?.game || 'Esport'}</span></p>
-      <p style="margin: 5px 0;"><strong>Adversaire :</strong> Dark Wolf Team vs <strong>${match?.opponent || 'Adversaire'}</strong></p>
+      <p style="margin: 5px 0;"><strong>Rencontre :</strong> ${oppDisplay}</p>
       <p style="margin: 5px 0;"><strong>Format :</strong> ${match?.format || 'BO3'}</p>
       <p style="margin: 5px 0;"><strong>Date et Heure :</strong> ${dateLabel}</p>
       <p style="margin: 5px 0;"><strong>Mode de diffusion :</strong> ${match?.broadcastMode === 'external' ? 'Stream externe' : 'Diffuseur Officiel DWT'}</p>
@@ -640,7 +646,7 @@ const matchInvitationTemplate = ({ gamertag, match, originGame, playerSpaceUrl }
       <a href="${playerSpaceUrl}" class="cta-btn">Confirmer dans mon Espace Joueur</a>
     </div>
   `;
-  return baseEmailWrapper(`Convocation Match : ${match?.game || 'DWT'} vs ${match?.opponent || ''}`, content);
+  return baseEmailWrapper(`Convocation Match : ${match?.game || 'DWT'} ${subjectSuffix}`, content);
 };
 
 // 17. Mise a jour officielle d'un match (Validation ou Annulation)
@@ -656,6 +662,10 @@ const matchStatusUpdateTemplate = ({ gamertag, match, statusKind, reason, player
       })
     : 'A confirmer';
   const isCancelled = statusKind === 'cancelled';
+  const hasOpponent = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  const rencontreStr = hasOpponent
+    ? `${match?.game || ''} — DWT vs ${match.opponent}`
+    : `${match?.game || ''} — Lobby Multi-Equipes / Session DWT`;
 
   const content = `
     <h2 style="color: ${isCancelled ? '#ff4d4d' : '#4ade80'};">
@@ -669,7 +679,7 @@ const matchStatusUpdateTemplate = ({ gamertag, match, statusKind, reason, player
     </p>
     <div class="${isCancelled ? 'info-box' : 'info-box-blue'}">
       <p style="margin: 5px 0;"><strong>Tournoi :</strong> ${match?.tournamentName || 'Tournoi Officiel DWT'}</p>
-      <p style="margin: 5px 0;"><strong>Rencontre :</strong> ${match?.game || ''} — DWT vs ${match?.opponent || ''}</p>
+      <p style="margin: 5px 0;"><strong>Rencontre :</strong> ${rencontreStr}</p>
       <p style="margin: 5px 0;"><strong>Date et Heure :</strong> ${dateLabel}</p>
       <p style="margin: 5px 0;"><strong>Format :</strong> ${match?.format || 'BO3'}</p>
       ${reason ? `<p style="margin: 5px 0;"><strong>Motif :</strong> ${reason}</p>` : ''}
@@ -679,7 +689,7 @@ const matchStatusUpdateTemplate = ({ gamertag, match, statusKind, reason, player
     </div>
   `;
   return baseEmailWrapper(
-    isCancelled ? `Match Annule : DWT vs ${match?.opponent || ''}` : `Match Valide : DWT vs ${match?.opponent || ''}`,
+    isCancelled ? `Match Annule : ${rencontreStr}` : `Match Valide : ${rencontreStr}`,
     content
   );
 };

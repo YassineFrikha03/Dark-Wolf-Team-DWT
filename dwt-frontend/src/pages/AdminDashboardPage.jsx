@@ -76,7 +76,7 @@ import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
-import { getGameScoringConfig } from '../utils/gameStatsLabels';
+import { getGameScoringConfig, getScoreFormConfig, hasMatchOpponent, formatMatchTitle, hasMatchScore, formatMatchScore } from '../utils/gameStatsLabels';
 import { useAuth } from '../context/AuthContext';
 import { useBroadcast } from '../context/BroadcastContext';
 
@@ -427,14 +427,18 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const [matchFormData, setMatchFormData] = useState({
     tournamentName: 'DWT Championship 2026',
     game: 'CS2',
-    opponent: 'Tunisia Esports',
+    matchMode: 'versus',
+    hasOpponent: true,
+    opponent: '',
     matchDate: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
     format: 'BO3',
     status: 'upcoming',
     broadcastMode: 'native',
     streamUrl: '',
-    scoreDWT: 0,
-    scoreOpponent: 0,
+    scoreEnabled: false,
+    scoreDWT: '',
+    scoreOpponent: '',
+    placement: '',
     confirmedPlayers: [],
     invitedPlayers: [],
     notes: ''
@@ -1710,14 +1714,18 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     setMatchFormData({
       tournamentName: 'DWT Championship 2026',
       game: 'Valorant',
-      opponent: 'Gentle Mates Prospects',
+      matchMode: 'versus',
+      hasOpponent: true,
+      opponent: '',
       matchDate: new Date().toISOString().slice(0, 16),
       format: 'BO3',
       status: 'upcoming',
       broadcastMode: 'native',
       streamUrl: '',
-      scoreDWT: 0,
-      scoreOpponent: 0,
+      scoreEnabled: false,
+      scoreDWT: '',
+      scoreOpponent: '',
+      placement: '',
       confirmedPlayers: [],
       invitedPlayers: [],
       notes: ''
@@ -1734,17 +1742,23 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     const existingInvites = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0
       ? match.invitedPlayers.map((i) => ({ ...i }))
       : (Array.isArray(match.confirmedPlayers) ? match.confirmedPlayers.map((tag) => ({ gamertag: tag, status: 'accepted' })) : []);
+    const oppActive = hasMatchOpponent(match);
+    const scoreActive = hasMatchScore(match);
     setMatchFormData({
       tournamentName: match.tournamentName || 'Tournoi Officiel DWT',
       game: match.game || 'Valorant',
-      opponent: match.opponent || 'Adversaire',
+      matchMode: match.matchMode || (oppActive ? 'versus' : 'multi_team'),
+      hasOpponent: oppActive,
+      opponent: oppActive ? (match.opponent || '') : '',
       matchDate: match.matchDate ? new Date(match.matchDate).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
       format: match.format || 'BO3',
       status: match.status || 'live',
       broadcastMode: inferredMode,
       streamUrl: inferredMode === 'native' ? (match.streamUrl || '') : (match.streamUrl || 'https://www.twitch.tv/darkw0lfteam'),
-      scoreDWT: match.scoreDWT ?? 0,
-      scoreOpponent: match.scoreOpponent ?? 0,
+      scoreEnabled: scoreActive,
+      scoreDWT: scoreActive && match.scoreDWT !== null && match.scoreDWT !== undefined ? match.scoreDWT : '',
+      scoreOpponent: scoreActive && oppActive && match.scoreOpponent !== null && match.scoreOpponent !== undefined ? match.scoreOpponent : '',
+      placement: match.placement || '',
       confirmedPlayers: Array.isArray(match.confirmedPlayers) ? [...match.confirmedPlayers] : [],
       invitedPlayers: existingInvites,
       notes: match.notes || ''
@@ -1755,16 +1769,27 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const handleSaveMatch = async (e) => {
     e.preventDefault();
     try {
-      const formScoring = getGameScoringConfig(matchFormData.game);
+      const effectiveHasOpp = Boolean(matchFormData.hasOpponent && String(matchFormData.opponent || '').trim());
+      const effectiveMode = effectiveHasOpp
+        ? 'versus'
+        : (['multi_team', 'solo_ranked', 'internal_scrim'].includes(matchFormData.matchMode) ? matchFormData.matchMode : 'multi_team');
+      const wantsScore = Boolean(matchFormData.scoreEnabled);
       const invitesList = Array.isArray(matchFormData.invitedPlayers) ? matchFormData.invitedPlayers : [];
       const payload = {
         ...matchFormData,
+        matchMode: effectiveMode,
+        hasOpponent: effectiveHasOpp,
+        opponent: effectiveHasOpp ? String(matchFormData.opponent).trim() : '',
         streamUrl:
           matchFormData.broadcastMode === 'native' && (!matchFormData.streamUrl || matchFormData.streamUrl.includes('twitch.tv'))
             ? ''
             : matchFormData.streamUrl,
-        scoreDWT: formScoring.hasScore ? Number(matchFormData.scoreDWT || 0) : 0,
-        scoreOpponent: formScoring.hasScore ? Number(matchFormData.scoreOpponent || 0) : 0,
+        scoreEnabled: wantsScore,
+        scoreDWT: wantsScore && matchFormData.scoreDWT !== '' ? Number(matchFormData.scoreDWT) : (wantsScore ? 0 : null),
+        scoreOpponent: wantsScore && effectiveHasOpp
+          ? (matchFormData.scoreOpponent !== '' ? Number(matchFormData.scoreOpponent) : 0)
+          : null,
+        placement: wantsScore ? (matchFormData.placement || '') : '',
         invitedPlayers: invitesList,
         confirmedPlayers: invitesList.length > 0
           ? invitesList.filter((i) => i.status === 'accepted').map((i) => i.gamertag)
@@ -1798,15 +1823,41 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
   const handleQuickScoreMatch = async (match, deltaDwt, deltaOpp) => {
     try {
-      const newDwt = Math.max(0, (match.scoreDWT || 0) + deltaDwt);
-      const newOpp = Math.max(0, (match.scoreOpponent || 0) + deltaOpp);
-      const res = await API.put(`/matches/${match._id}`, { scoreDWT: newDwt, scoreOpponent: newOpp });
+      const oppActive = hasMatchOpponent(match);
+      const newDwt = Math.max(0, (match.scoreDWT ?? 0) + deltaDwt);
+      const newOpp = oppActive ? Math.max(0, (match.scoreOpponent ?? 0) + deltaOpp) : null;
+      const res = await API.put(`/matches/${match._id}`, {
+        scoreEnabled: true,
+        scoreDWT: newDwt,
+        scoreOpponent: newOpp
+      });
       if (res.data?.success) {
         setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));
-        showToast(`Score mis à jour : DWT ${newDwt} - ${newOpp} ${match.opponent}`, 'success');
+        showToast(
+          oppActive
+            ? `Score mis à jour : DWT ${newDwt} - ${newOpp} ${match.opponent}`
+            : `Score / Points DWT mis à jour : ${newDwt} ${getScoreFormConfig(match.game, match.format, false).unit}`,
+          'success'
+        );
       }
     } catch (err) {
       showToast(err.response?.data?.message || 'Erreur lors de la mise à jour du score', 'error');
+    }
+  };
+
+  const handleToggleOptionalScore = async (match, enable) => {
+    try {
+      const oppActive = hasMatchOpponent(match);
+      const payload = enable
+        ? { scoreEnabled: true, scoreDWT: match.scoreDWT ?? 0, scoreOpponent: oppActive ? (match.scoreOpponent ?? 0) : null }
+        : { scoreEnabled: false, scoreDWT: null, scoreOpponent: null, placement: '' };
+      const res = await API.put(`/matches/${match._id}`, payload);
+      if (res.data?.success) {
+        setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));
+        showToast(enable ? 'Suivi du score activé pour ce match' : 'Score optionnel retiré de ce match', 'info');
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Erreur lors de la modification du score', 'error');
     }
   };
 
@@ -6137,7 +6188,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                             <span className="dash-item-title" style={{ fontSize: '15px' }}>
-                              {m.game} : Dark Wolf vs {m.opponent}
+                              {m.game} : {formatMatchTitle(m)}
                             </span>
                             <span style={{
                               fontSize: '10px',
@@ -6206,13 +6257,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                         </div>
                       </div>
 
-                      {/* Score Controls (uniquement pour les jeux à score) */}
-                      {getGameScoringConfig(m.game).hasScore ? (
+                      {/* Score Controls (optionnels et adaptés au match joué) */}
+                      {hasMatchScore(m) ? (() => {
+                        const mHasOpp = hasMatchOpponent(m);
+                        const mScoreSpec = getScoreFormConfig(m.game, m.format, mHasOpp);
+                        return (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '0 12px' }}>
                           <div style={{ textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                            <div style={{ fontSize: '10px', color: '#64748b' }}>SCORE ({getGameScoringConfig(m.game).scoreUnit.toUpperCase()})</div>
+                            <div style={{ fontSize: '10px', color: '#64748b' }}>SCORE ({mScoreSpec.unit.toUpperCase()})</div>
                             <div style={{ fontFamily: '"Orbitron", monospace', fontSize: '16px', fontWeight: '900', color: '#fff' }}>
-                              {m.scoreDWT || 0} : {m.scoreOpponent || 0}
+                              {mHasOpp ? `${m.scoreDWT ?? 0} : ${m.scoreOpponent ?? 0}` : `${m.scoreDWT ?? 0}${m.placement ? ` (${m.placement})` : ''}`}
                             </div>
                           </div>
 
@@ -6236,31 +6290,49 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                             </button>
                           </div>
 
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            <button
-                              type="button"
-                              title="+1 Adversaire"
-                              onClick={() => handleQuickScoreMatch(m, 0, 1)}
-                              style={{ background: '#1a2336', border: 'none', color: '#eab308', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                            >
-                              + ADV
-                            </button>
-                            <button
-                              type="button"
-                              title="-1 Adversaire"
-                              onClick={() => handleQuickScoreMatch(m, 0, -1)}
-                              style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
-                            >
-                              - ADV
-                            </button>
-                          </div>
+                          {mHasOpp && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <button
+                                type="button"
+                                title="+1 Adversaire"
+                                onClick={() => handleQuickScoreMatch(m, 0, 1)}
+                                style={{ background: '#1a2336', border: 'none', color: '#eab308', fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                              >
+                                + ADV
+                              </button>
+                              <button
+                                type="button"
+                                title="-1 Adversaire"
+                                onClick={() => handleQuickScoreMatch(m, 0, -1)}
+                                style={{ background: '#1a2336', border: 'none', color: '#94a3b8', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', cursor: 'pointer' }}
+                              >
+                                - ADV
+                              </button>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            title="Retirer le score optionnel de ce match"
+                            onClick={() => handleToggleOptionalScore(m, false)}
+                            style={{ background: 'none', border: '1px solid #1e293b', color: '#64748b', fontSize: '10px', padding: '4px 6px', borderRadius: '4px', cursor: 'pointer' }}
+                          >
+                            Sans score
+                          </button>
                         </div>
-                      ) : (
-                        <div style={{ margin: '0 12px', textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.2)' }}>
-                          <div style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>SANS SCORE (BR)</div>
-                          <div style={{ fontSize: '11px', color: '#cbd5e1', fontWeight: '700' }}>
-                            Fights & Survie
+                        );
+                      })() : (
+                        <div style={{ margin: '0 12px', textAlign: 'center', background: '#05070c', padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.2)', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center' }}>
+                          <div style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>
+                            {getGameScoringConfig(m.game).hasScore ? 'SCORE OPTIONNEL' : 'SANS SCORE (BR)'}
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOptionalScore(m, true)}
+                            style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid #38bdf8', color: '#38bdf8', fontSize: '10px', fontWeight: '700', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                          >
+                            + Ajouter Score ({getScoreFormConfig(m.game, m.format, hasMatchOpponent(m)).unit})
+                          </button>
                         </div>
                       )}
 
@@ -8870,27 +8942,79 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+              <div className="dash-form-group">
+                <label className="dash-form-label">Type de Rencontre / Opposition</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                  {[
+                    { mode: 'versus', hasOpp: true, title: 'Contre un Adversaire', desc: '1v1 ou Équipe vs Équipe' },
+                    { mode: 'multi_team', hasOpp: false, title: 'Multi-Équipes / Lobby', desc: 'Sans adversaire unique (BR, Tournoi)' },
+                    { mode: 'internal_scrim', hasOpp: false, title: 'Scrim Interne / Session', desc: 'Entraînement entre membres DWT' }
+                  ].map((opt) => {
+                    const active = (matchFormData.hasOpponent ? 'versus' : matchFormData.matchMode) === opt.mode;
+                    return (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() =>
+                          setMatchFormData((prev) => ({
+                            ...prev,
+                            matchMode: opt.mode,
+                            hasOpponent: opt.hasOpp,
+                            opponent: opt.hasOpp ? prev.opponent : '',
+                            scoreOpponent: opt.hasOpp ? prev.scoreOpponent : ''
+                          }))
+                        }
+                        style={{
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          background: active ? 'rgba(230,0,0,0.16)' : '#090d16',
+                          border: active ? '1px solid #e60000' : '1px solid rgba(255,255,255,0.1)',
+                          color: '#fff'
+                        }}
+                      >
+                        <div style={{ fontSize: '11px', fontWeight: '800', color: active ? '#ff4d4d' : '#fff' }}>{opt.title}</div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: matchFormData.hasOpponent ? '1fr 1fr' : '1fr', gap: '14px' }}>
                 <div className="dash-form-group">
-                  <label className="dash-form-label">Jeu (ex: CS2, Valorant, FC 25) *</label>
+                  <label className="dash-form-label">Jeu (ex: CS2, Valorant, Blood Strike, FC 25) *</label>
                   <input 
                     type="text" 
                     className="dash-form-input" 
                     value={matchFormData.game}
-                    onChange={(e) => setMatchFormData({ ...matchFormData, game: e.target.value })}
+                    onChange={(e) => {
+                      const nextGame = e.target.value;
+                      const brPreset = !getGameScoringConfig(nextGame).hasScore;
+                      setMatchFormData((prev) => ({
+                        ...prev,
+                        game: nextGame,
+                        scoreEnabled: brPreset ? false : prev.scoreEnabled,
+                        hasOpponent: brPreset && !String(prev.opponent || '').trim() ? false : prev.hasOpponent,
+                        matchMode: brPreset && !String(prev.opponent || '').trim() ? 'multi_team' : prev.matchMode
+                      }));
+                    }}
                     required 
                   />
                 </div>
-                <div className="dash-form-group">
-                  <label className="dash-form-label">Équipe Adverse *</label>
-                  <input 
-                    type="text" 
-                    className="dash-form-input" 
-                    value={matchFormData.opponent}
-                    onChange={(e) => setMatchFormData({ ...matchFormData, opponent: e.target.value })}
-                    required 
-                  />
-                </div>
+                {matchFormData.hasOpponent && (
+                  <div className="dash-form-group">
+                    <label className="dash-form-label">Équipe / Joueur Adverse (Optionnel)</label>
+                    <input 
+                      type="text" 
+                      className="dash-form-input" 
+                      value={matchFormData.opponent}
+                      onChange={(e) => setMatchFormData({ ...matchFormData, opponent: e.target.value })}
+                      placeholder="Laissez vide si sans adversaire unique..."
+                    />
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
@@ -8918,6 +9042,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                     <option value="BO1">Best of 1 (BO1)</option>
                     <option value="BO3">Best of 3 (BO3)</option>
                     <option value="BO5">Best of 5 (BO5)</option>
+                    <option value="Tournoi / Lobby">Tournoi / Lobby Ouvert</option>
+                    <option value="Match Unique">Match Unique</option>
                   </select>
                 </div>
               </div>
@@ -9027,34 +9153,79 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 )}
               </div>
 
-              {getGameScoringConfig(matchFormData.game).hasScore ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                  <div className="dash-form-group">
-                    <label className="dash-form-label">Score Dark Wolf Team ({getGameScoringConfig(matchFormData.game).scoreUnit})</label>
-                    <input 
-                      type="number" 
-                      min="0"
-                      className="dash-form-input" 
-                      value={matchFormData.scoreDWT}
-                      onChange={(e) => setMatchFormData({ ...matchFormData, scoreDWT: e.target.value })}
-                    />
+              {/* Bloc Score Optionnel qui suit dynamiquement le jeu & le format choisis */}
+              {(() => {
+                const effHasOpp = Boolean(matchFormData.hasOpponent && String(matchFormData.opponent || '').trim()) || matchFormData.hasOpponent;
+                const scoreSpec = getScoreFormConfig(matchFormData.game, matchFormData.format, effHasOpp);
+                return (
+                  <div style={{ marginBottom: '14px', background: '#070a12', border: '1px solid #1e293b', borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800', color: '#fff' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(matchFormData.scoreEnabled)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setMatchFormData((prev) => ({
+                              ...prev,
+                              scoreEnabled: checked,
+                              scoreDWT: checked ? (prev.scoreDWT !== '' ? prev.scoreDWT : 0) : '',
+                              scoreOpponent: checked && prev.hasOpponent ? (prev.scoreOpponent !== '' ? prev.scoreOpponent : 0) : ''
+                            }));
+                          }}
+                        />
+                        <span>Ajouter un Score (Optionnel — suivi {matchFormData.game || 'jeu'} • {scoreSpec.unit})</span>
+                      </label>
+                      <span style={{ fontSize: '10px', fontWeight: '800', color: matchFormData.scoreEnabled ? '#4ade80' : '#94a3b8' }}>
+                        {matchFormData.scoreEnabled ? 'ACTIF' : 'DÉSACTIVÉ'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
+                      {scoreSpec.hint}
+                    </div>
+
+                    {matchFormData.scoreEnabled && (
+                      <div style={{ display: 'grid', gridTemplateColumns: effHasOpp ? '1fr 1fr' : '1fr 1fr', gap: '12px', marginTop: '10px' }}>
+                        <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                          <label className="dash-form-label">{effHasOpp ? scoreSpec.dwtLabel : scoreSpec.soloLabel}</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max={scoreSpec.maxHint || undefined}
+                            className="dash-form-input"
+                            value={matchFormData.scoreDWT}
+                            onChange={(e) => setMatchFormData({ ...matchFormData, scoreDWT: e.target.value })}
+                          />
+                        </div>
+                        {effHasOpp ? (
+                          <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                            <label className="dash-form-label">{scoreSpec.oppLabel}</label>
+                            <input
+                              type="number"
+                              min="0"
+                              max={scoreSpec.maxHint || undefined}
+                              className="dash-form-input"
+                              value={matchFormData.scoreOpponent}
+                              onChange={(e) => setMatchFormData({ ...matchFormData, scoreOpponent: e.target.value })}
+                            />
+                          </div>
+                        ) : (
+                          <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                            <label className="dash-form-label">Classement / Top (Optionnel)</label>
+                            <input
+                              type="text"
+                              className="dash-form-input"
+                              value={matchFormData.placement || ''}
+                              onChange={(e) => setMatchFormData({ ...matchFormData, placement: e.target.value })}
+                              placeholder="Ex : Top 1, #2 / 20..."
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="dash-form-group">
-                    <label className="dash-form-label">Score Équipe Adverse ({getGameScoringConfig(matchFormData.game).scoreUnit})</label>
-                    <input 
-                      type="number" 
-                      min="0"
-                      className="dash-form-input" 
-                      value={matchFormData.scoreOpponent}
-                      onChange={(e) => setMatchFormData({ ...matchFormData, scoreOpponent: e.target.value })}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div style={{ marginBottom: '14px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)', fontSize: '12px', color: '#38bdf8' }}>
-                  <strong>{matchFormData.game}</strong> appartient aux jeux Battle Royale / Survie : aucun score DWT - Adversaire n'est affiché, le suivi repose sur les fights, éliminations et les joueurs alignés.
-                </div>
-              )}
+                );
+              })()}
 
               {/* Sélection multi-jeux / multi-joueurs des joueurs invités au match */}
               <div className="dash-form-group">

@@ -156,21 +156,129 @@ const resolveMatchPlayers = async (match, PlayerModel, preset) => {
 };
 
 /**
- * Construit le découpage par cartes / mi-temps / phases adapté au jeu (respecte l'absence de score en Battle Royale).
+ * Retourne le libellé effectif d'opposition selon si le match possède un adversaire précis ou est un lobby multi-équipes / scrim interne.
  */
-const buildRoundsOrMapsForGame = ({ match, preset, realScoreDWT, realScoreOpp, opponentName, totalDurationSec }) => {
+const getEffectiveOpponentLabel = (match = {}) => {
+  const hasOpp = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  if (hasOpp) return String(match.opponent).trim();
+  if (match?.matchMode === 'internal_scrim') return 'Session Interne DWT';
+  if (match?.matchMode === 'solo_ranked') return 'Lobby Ranked';
+  return 'Lobby Multi-Équipes';
+};
+
+const formatMatchOpponentDisplay = (match = {}) => {
+  const hasOpp = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  if (hasOpp) return `Dark Wolf vs ${String(match.opponent).trim()}`;
+  if (match?.matchMode === 'internal_scrim') return 'Dark Wolf — Session Interne DWT';
+  if (match?.matchMode === 'solo_ranked') return 'Dark Wolf — Lobby Ranked';
+  return 'Dark Wolf — Lobby Multi-Équipes';
+};
+
+/**
+ * Détermine si un match possède un score actif (optionnel) et normalise selon le jeu et le mode d'opposition.
+ */
+const isScoreActiveForMatch = (match = {}, preset = null) => {
+  const resolvedPreset = preset || getPresetForGame(match?.game);
+  if (match?.scoreEnabled === false) return false;
+  if (match?.scoreEnabled === true) return typeof match?.scoreDWT === 'number';
+  return Boolean(resolvedPreset?.hasScore && typeof match?.scoreDWT === 'number');
+};
+
+const normalizeMatchOpponentAndScore = (input = {}) => {
+  const preset = getPresetForGame(input.game);
+  const rawMode = String(input.matchMode || '').trim();
+  const modeIndicatesNoOpp = ['multi_team', 'solo_ranked', 'internal_scrim'].includes(rawMode);
+  const rawOpponent = String(input.opponent || '').trim();
+
+  const hasOpponent = modeIndicatesNoOpp
+    ? false
+    : input.hasOpponent !== undefined
+      ? Boolean(input.hasOpponent) && Boolean(rawOpponent || input.allowEmptyOpponentLabel)
+      : Boolean(rawOpponent);
+
+  const matchMode = !hasOpponent
+    ? (modeIndicatesNoOpp ? rawMode : 'multi_team')
+    : 'versus';
+  const opponent = hasOpponent ? rawOpponent : '';
+
+  const hasRawDwt = input.scoreDWT !== undefined && input.scoreDWT !== null && String(input.scoreDWT).trim() !== '';
+  const hasRawOpp = input.scoreOpponent !== undefined && input.scoreOpponent !== null && String(input.scoreOpponent).trim() !== '';
+
+  let scoreEnabled = false;
+  if (input.scoreEnabled === false) {
+    scoreEnabled = false;
+  } else if (input.scoreEnabled === true) {
+    scoreEnabled = true;
+  } else {
+    scoreEnabled = Boolean(hasRawDwt || hasRawOpp);
+  }
+
+  const placement = String(input.placement || '').trim();
+
+  if (!scoreEnabled) {
+    return {
+      matchMode,
+      hasOpponent,
+      opponent,
+      scoreEnabled: false,
+      scoreDWT: null,
+      scoreOpponent: null,
+      placement
+    };
+  }
+
+  const dwtNum = hasRawDwt ? Math.round(Number(input.scoreDWT)) : 0;
+  if (!Number.isFinite(dwtNum) || dwtNum < 0) {
+    return { error: 'Le score Dark Wolf Team doit être un entier positif ou nul.' };
+  }
+
+  let oppNum = null;
+  if (hasOpponent) {
+    oppNum = hasRawOpp ? Math.round(Number(input.scoreOpponent)) : 0;
+    if (!Number.isFinite(oppNum) || oppNum < 0) {
+      return { error: 'Le score adverse doit être un entier positif ou nul.' };
+    }
+  }
+
+  return {
+    matchMode,
+    hasOpponent,
+    opponent,
+    scoreEnabled: true,
+    scoreDWT: dwtNum,
+    scoreOpponent: oppNum,
+    placement,
+    preset
+  };
+};
+
+/**
+ * Construit le découpage par cartes / mi-temps / phases adapté au jeu (respecte l'absence de score ou d'adversaire unique).
+ */
+const buildRoundsOrMapsForGame = ({ match, preset, realScoreDWT, realScoreOpp, opponentName, totalDurationSec, hasScoreActive = true, hasOpponent = true }) => {
   const roundsOrMaps = [];
   const formatSeconds = (sec) => {
     const s = Math.max(0, Math.round(sec));
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
+  if (!hasScoreActive || !preset.hasScore) {
+    const arenaName = preset.maps[0] || match.game;
+    const p1 = Math.max(1, Math.round(totalDurationSec * 0.25));
+    const p2 = Math.max(p1 + 1, Math.round(totalDurationSec * 0.72));
+    return [
+      { mapName: `${arenaName} - Entame & Ouverture`, scoreDWT: 0, scoreOpponent: 0, winner: 'Phase Fights', duration: formatSeconds(p1) },
+      { mapName: `${arenaName} - Rotations & Temps Forts`, scoreDWT: 0, scoreOpponent: 0, winner: 'Escouade Active', duration: formatSeconds(p2 - p1) },
+      { mapName: `${arenaName} - Fin de Partie`, scoreDWT: 0, scoreOpponent: 0, winner: hasScoreActive ? (match.placement || `${realScoreDWT || 0} ${preset.scoreUnit}`) : 'Actions & Survie', duration: formatSeconds(Math.max(1, totalDurationSec - p2)) }
+    ];
+  }
+
   if (preset.type === 'football') {
     const stadiumName = preset.maps[0] || 'eFootball Stadium Arena';
-    const halfDWT = Math.floor(realScoreDWT / 2);
-    const halfOpp = Math.floor(realScoreOpp / 2);
-    const halfWinner = halfDWT === halfOpp ? 'Égalité' : halfDWT > halfOpp ? 'DWT' : opponentName;
-    const finalWinner = realScoreDWT === realScoreOpp ? 'Match Nul' : realScoreDWT > realScoreOpp ? 'DWT' : opponentName;
+    const halfDWT = Math.floor((realScoreDWT || 0) / 2);
+    const halfOpp = hasOpponent ? Math.floor((realScoreOpp || 0) / 2) : 0;
+    const halfWinner = !hasOpponent ? 'DWT' : halfDWT === halfOpp ? 'Égalité' : halfDWT > halfOpp ? 'DWT' : opponentName;
+    const finalWinner = !hasOpponent ? (match.placement || 'DWT') : realScoreDWT === realScoreOpp ? 'Match Nul' : realScoreDWT > realScoreOpp ? 'DWT' : opponentName;
     const totalDurStr = totalDurationSec > 30 && totalDurationSec < 1200 ? formatSeconds(totalDurationSec) : '90:00';
     const halfDurStr = totalDurationSec > 30 && totalDurationSec < 1200 ? formatSeconds(totalDurationSec / 2) : '45:00';
 
@@ -257,7 +365,8 @@ const buildPlayerStatsForMatch = ({
   opponentTag,
   preset,
   realScoreDWT,
-  realScoreOpp
+  realScoreOpp,
+  hasOpponent = true
 }) => {
   const playerStats = [];
   let topRating = 0;
@@ -265,8 +374,9 @@ const buildPlayerStatsForMatch = ({
 
   // Répartir exactement les buts/points réels pour le football/rocket sans inventer de buts si 0-0
   const distributeGoals = (totalGoals, squadLen) => {
+    const safeTotal = Math.max(0, Number(totalGoals) || 0);
     const arr = Array(squadLen).fill(0);
-    for (let g = 0; g < totalGoals; g++) {
+    for (let g = 0; g < safeTotal; g++) {
       arr[g % squadLen] += 1;
     }
     return arr;
@@ -274,12 +384,14 @@ const buildPlayerStatsForMatch = ({
 
   const dwtGoals = distributeGoals(realScoreDWT, dwtRosterNames.length);
   const oppCount = preset.type === 'football' ? dwtRosterNames.length : Math.max(dwtRosterNames.length, 3);
-  const oppRosterNames = preset.type === 'football'
-    ? (dwtRosterNames.length === 1
-        ? [`${opponentName} (Titulaire)`]
-        : [`${opponentName} Buteur`, `${opponentName} Meneur`, `${opponentName} Ailier`, `${opponentName} Défenseur`, `${opponentName} Gardien`].slice(0, oppCount))
-    : [`${opponentTag} Alpha`, `${opponentTag} Vortex`, `${opponentTag} Spectre`, `${opponentTag} Blade`, `${opponentTag} Echo`].slice(0, oppCount);
-  const oppGoals = distributeGoals(realScoreOpp, oppRosterNames.length);
+  const oppRosterNames = !hasOpponent
+    ? []
+    : preset.type === 'football'
+      ? (dwtRosterNames.length === 1
+          ? [`${opponentName} (Titulaire)`]
+          : [`${opponentName} Buteur`, `${opponentName} Meneur`, `${opponentName} Ailier`, `${opponentName} Défenseur`, `${opponentName} Gardien`].slice(0, oppCount))
+      : [`${opponentTag} Alpha`, `${opponentTag} Vortex`, `${opponentTag} Spectre`, `${opponentTag} Blade`, `${opponentTag} Echo`].slice(0, oppCount);
+  const oppGoals = distributeGoals(realScoreOpp, Math.max(1, oppRosterNames.length));
 
   const pushTeamStats = (names, teamKey) => {
     const teamGoalList = teamKey === 'DWT' ? dwtGoals : oppGoals;
@@ -355,7 +467,9 @@ const buildPlayerStatsForMatch = ({
   };
 
   pushTeamStats(dwtRosterNames, 'DWT');
-  pushTeamStats(oppRosterNames, 'opponent');
+  if (hasOpponent && oppRosterNames.length > 0) {
+    pushTeamStats(oppRosterNames, 'opponent');
+  }
 
   return {
     playerStats,
@@ -367,6 +481,10 @@ const buildPlayerStatsForMatch = ({
 module.exports = {
   GAME_ANALYSIS_PRESETS,
   getPresetForGame,
+  getEffectiveOpponentLabel,
+  formatMatchOpponentDisplay,
+  isScoreActiveForMatch,
+  normalizeMatchOpponentAndScore,
   resolveMatchPlayers,
   buildRoundsOrMapsForGame,
   buildPlayerStatsForMatch

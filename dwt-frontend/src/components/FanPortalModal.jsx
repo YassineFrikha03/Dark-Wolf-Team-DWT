@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import API from '../services/api';
-import { getGameScoringConfig } from '../utils/gameStatsLabels';
+import { getGameScoringConfig, hasMatchOpponent, formatMatchTitle, hasMatchScore, getScoreFormConfig } from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 import {
   Shield,
@@ -825,55 +825,61 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                           }}
                         >
                           <img src="/logo-dwt.png" alt="DWT" style={{ width: '28px', height: '28px', objectFit: 'contain' }} />
-                          <span style={{ fontWeight: '800', fontSize: '13px' }}>DARK WOLF TEAM</span>
+                          <span style={{ fontWeight: '800', fontSize: '13px' }}>
+                            {hasMatchOpponent(m) ? 'DARK WOLF TEAM' : formatMatchTitle(m)}
+                          </span>
                           {input.predictedWinner === 'DWT' && (
                             <span style={{ fontSize: '10px', color: '#ff4d4d', fontWeight: '800' }}>MON CHOIX ✓</span>
                           )}
                         </button>
 
-                        <span style={{ fontFamily: '"Orbitron", monospace', fontWeight: '800', color: '#64748b' }}>VS</span>
+                        {hasMatchOpponent(m) && (
+                          <>
+                            <span style={{ fontFamily: '"Orbitron", monospace', fontWeight: '800', color: '#64748b' }}>VS</span>
 
-                        {/* Opponent Button */}
-                        <button
-                          type="button"
-                          onClick={() => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedWinner: m.opponent } }))}
-                          style={{
-                            padding: '14px 10px',
-                            borderRadius: '10px',
-                            background: input.predictedWinner === m.opponent ? 'linear-gradient(135deg, rgba(56,189,248,0.2), rgba(0,0,0,0.5))' : 'rgba(255,255,255,0.02)',
-                            border: input.predictedWinner === m.opponent ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-                            color: '#fff',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            gap: '6px',
-                            transition: 'all 0.2s'
-                          }}
-                        >
-                          <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: '#1f2430', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '800', fontSize: '11px' }}>
-                            {m.opponent.slice(0, 3).toUpperCase()}
-                          </div>
-                          <span style={{ fontWeight: '800', fontSize: '13px' }}>{m.opponent}</span>
-                          {input.predictedWinner === m.opponent && (
-                            <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>MON CHOIX ✓</span>
-                          )}
-                        </button>
+                            {/* Opponent Button */}
+                            <button
+                              type="button"
+                              onClick={() => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedWinner: m.opponent } }))}
+                              style={{
+                                padding: '14px 10px',
+                                borderRadius: '10px',
+                                background: input.predictedWinner === m.opponent ? 'linear-gradient(135deg, rgba(56,189,248,0.2), rgba(0,0,0,0.5))' : 'rgba(255,255,255,0.02)',
+                                border: input.predictedWinner === m.opponent ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
+                                color: '#fff',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '6px',
+                                transition: 'all 0.2s'
+                              }}
+                            >
+                              <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: '#1f2430', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '800', fontSize: '11px' }}>
+                                {(m.opponent || 'OPP').slice(0, 3).toUpperCase()}
+                              </div>
+                              <span style={{ fontWeight: '800', fontSize: '13px' }}>{m.opponent}</span>
+                              {input.predictedWinner === m.opponent && (
+                                <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800' }}>MON CHOIX ✓</span>
+                              )}
+                            </button>
+                          </>
+                        )}
                       </div>
 
                       {/* Score & MVP Selectors */}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', background: 'rgba(0,0,0,0.3)', padding: '14px', borderRadius: '10px', marginBottom: '16px' }}>
-                        {/* Score Inputs (uniquement pour les jeux à score) */}
-                        {mScoring.hasScore ? (
+                        {/* Score Inputs (uniquement si adversaire + score actifs) */}
+                        {mScoring.hasScore && hasMatchOpponent(m) && hasMatchScore(m) ? (
                           <div>
                             <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '6px', fontWeight: '700' }}>
-                              Score Prédit (ex: 2 - 1)
+                              Score Prédit ({getScoreFormConfig(m.game, m.format, true).unit})
                             </label>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <input
                                 type="number"
                                 min="0"
-                                max="10"
+                                max="30"
                                 value={input.scoreDWT}
                                 onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
                                 style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
@@ -882,7 +888,7 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                               <input
                                 type="number"
                                 min="0"
-                                max="10"
+                                max="30"
                                 value={input.scoreOpponent}
                                 onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
                                 style={{ width: '50px', padding: '6px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
@@ -891,7 +897,7 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                           </div>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
-                            Mode Battle Royale ({m.game}) • Pronostic par équipe et MVP
+                            {hasMatchOpponent(m) ? `${m.game} • Score optionnel (pronostic Vainqueur et MVP)` : `${formatMatchTitle(m)} • Pronostic MVP`}
                           </div>
                         )}
 
@@ -977,7 +983,7 @@ const FanPortalModal = ({ isOpen, onClose, mode = 'PROFILE', defaultMatchId = nu
                     >
                       <div>
                         <div style={{ fontSize: '13px', fontWeight: '700', color: '#fff' }}>
-                          DWT vs {p.match?.opponent || 'Rival'} ({p.match?.game || 'Esport'})
+                          {formatMatchTitle(p.match || {})} ({p.match?.game || 'Esport'})
                         </div>
                         <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '3px' }}>
                           Choix : <strong>{p.predictedWinner}</strong> • Score : <strong>{p.predictedScore?.scoreDWT} - {p.predictedScore?.scoreOpponent}</strong> • MVP : <strong>{p.predictedMVP || 'N/A'}</strong>

@@ -158,23 +158,30 @@ const getMatchPredictions = async (req, res, next) => {
 const resolvePredictionsForMatch = async (matchId, customMatch = null) => {
   const match = customMatch || (await Match.findById(matchId));
   if (!match || match.status !== 'finished') {
-    return { resolvedCount: 0, message: 'Le match doit être terminé avec score' };
+    return { resolvedCount: 0, message: 'Le match doit être terminé' };
   }
 
-  const actualWinner =
-    match.scoreDWT > match.scoreOpponent
-      ? 'DWT'
-      : match.scoreOpponent > match.scoreDWT
-      ? match.opponent
-      : 'DRAW';
+  const hasVersusScore =
+    match.hasOpponent !== false &&
+    typeof match.scoreDWT === 'number' &&
+    typeof match.scoreOpponent === 'number';
+
+  const actualWinner = hasVersusScore
+    ? (match.scoreDWT > match.scoreOpponent
+        ? 'DWT'
+        : match.scoreOpponent > match.scoreDWT
+          ? match.opponent
+          : 'DRAW')
+    : 'DWT';
 
   const predictions = await Prediction.find({ match: match._id, resolved: false });
 
   let resolvedCount = 0;
 
   for (const pred of predictions) {
-    const winnerMatch = pred.predictedWinner === actualWinner;
+    const winnerMatch = hasVersusScore ? pred.predictedWinner === actualWinner : true;
     const scoreMatch =
+      hasVersusScore &&
       pred.predictedScore.scoreDWT === match.scoreDWT &&
       pred.predictedScore.scoreOpponent === match.scoreOpponent;
     const mvpMatch =

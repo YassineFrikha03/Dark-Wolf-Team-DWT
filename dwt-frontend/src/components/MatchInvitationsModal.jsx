@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import API from '../services/api';
 import MatchCandidatePicker from './MatchCandidatePicker';
+import { formatMatchTitle } from '../utils/gameStatsLabels';
 
 const MatchInvitationsModal = ({
   isOpen,
@@ -113,7 +114,7 @@ const MatchInvitationsModal = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid #1e293b', paddingBottom: '12px' }}>
           <div>
             <h3 className="dash-modal-title" style={{ margin: 0 }}>
-              Confirmations & Remplacements — {match.game} vs {match.opponent}
+              Confirmations & Remplacements — {match.game} : {formatMatchTitle(match)}
             </h3>
             <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
               {match.tournamentName} • {new Date(match.matchDate).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} • Format {match.format || 'BO3'}

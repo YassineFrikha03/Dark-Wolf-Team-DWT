@@ -30,7 +30,7 @@ import { SOCIAL_LINKS } from '../config/socialLinks';
 import { parseMediaFragmentBounds } from './VideoPlayerModal';
 import { useBroadcast } from '../context/BroadcastContext';
 import { useAuth } from '../context/AuthContext';
-import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
+import { getGameStatLabels, getGameScoringConfig, hasMatchOpponent, hasMatchScore, getScoreFormConfig } from '../utils/gameStatsLabels';
 
 const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayerGamertag = '' }) => {
   const broadcast = useBroadcast();
@@ -307,11 +307,14 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
 
   const isLive = match.status === 'live' || match.isLive;
   const isFinished = match.status === 'finished';
-  const oppName = match.opponent || match.t2 || 'Adversaire';
-  const oppCode = oppName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP';
+  const hasOpp = hasMatchOpponent(match);
+  const oppName = hasOpp ? (match.opponent || match.t2) : (match.matchMode === 'internal_scrim' ? 'Scrim Interne DWT' : 'Lobby Multi-Équipes');
+  const oppCode = hasOpp ? oppName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'OPP' : 'OPEN';
   const gameConfig = getGameScoringConfig(match.game);
-  const dwtScore = gameConfig.hasScore ? (match.scoreDWT ?? 0) : 0;
-  const oppScore = gameConfig.hasScore ? (match.scoreOpponent ?? 0) : 0;
+  const showScore = hasMatchScore(match);
+  const scoreFormSpec = getScoreFormConfig(match.game, match.format, hasOpp);
+  const dwtScore = showScore ? (match.scoreDWT ?? 0) : 0;
+  const oppScore = showScore && hasOpp ? (match.scoreOpponent ?? 0) : 0;
 
   const triggerReaction = (label) => {
     const newId = Date.now() + Math.random();
@@ -719,21 +722,21 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
               </div>
             </div>
 
-            {/* Central Score (ou mode Sans Score pour Battle Royale) */}
+            {/* Central Score (optionnel et adapté au match joué) */}
             <div style={{ textAlign: 'center', minWidth: '170px' }}>
-              {gameConfig.hasScore ? (
+              {showScore ? (
                 <>
                   <div
                     style={{
                       fontFamily: '"Orbitron", monospace',
-                      fontSize: '32px',
+                      fontSize: hasOpp ? '32px' : '24px',
                       fontWeight: '900',
                       color: isLive ? '#ff4444' : '#fff',
                       textShadow: isLive ? '0 0 20px rgba(230,0,0,0.6)' : 'none',
-                      letterSpacing: '0.1em',
+                      letterSpacing: '0.08em',
                     }}
                   >
-                    {dwtScore} : {oppScore}
+                    {hasOpp ? `${dwtScore} : ${oppScore}` : `${dwtScore} ${scoreFormSpec.unit}${match.placement ? ` • ${match.placement}` : ''}`}
                   </div>
                   <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: '2px' }}>
                     {isLive ? gameConfig.liveScoreSubtext : isFinished ? gameConfig.finishedScoreSubtext : formattedDate}
@@ -744,14 +747,14 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
                   <div
                     style={{
                       fontFamily: '"Orbitron", monospace',
-                      fontSize: '26px',
+                      fontSize: '22px',
                       fontWeight: '900',
                       color: isLive ? '#ff4444' : '#fff',
                       textShadow: isLive ? '0 0 18px rgba(230,0,0,0.5)' : 'none',
-                      letterSpacing: '0.14em',
+                      letterSpacing: '0.12em',
                     }}
                   >
-                    VS
+                    {hasOpp ? 'VS' : 'OPEN LOBBY'}
                   </div>
                   <div style={{ fontSize: '10px', color: '#38bdf8', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.08em', marginTop: '3px' }}>
                     {isLive ? gameConfig.liveScoreSubtext : isFinished ? gameConfig.finishedScoreSubtext : formattedDate}
@@ -760,14 +763,14 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
               )}
             </div>
 
-            {/* Opponent */}
+            {/* Opponent / Type de rencontre */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '14px' }}>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontFamily: '"Orbitron", sans-serif', fontSize: '17px', fontWeight: '900', color: '#fff', letterSpacing: '0.05em' }}>
                   {oppName}
                 </div>
                 <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
-                  ÉQUIPE ADVERSE
+                  {hasOpp ? 'ÉQUIPE ADVERSE' : 'SESSION SANS ADVERSAIRE UNIQUE'}
                 </div>
               </div>
               <div

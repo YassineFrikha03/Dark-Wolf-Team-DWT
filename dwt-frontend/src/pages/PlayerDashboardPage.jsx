@@ -58,7 +58,15 @@ import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { computeUnifiedNicknameCheck } from '../utils/nicknamePolicy';
-import { getGameStatLabels, getGameScoringConfig } from '../utils/gameStatsLabels';
+import {
+  getGameStatLabels,
+  getGameScoringConfig,
+  getScoreFormConfig,
+  hasMatchOpponent,
+  formatMatchTitle,
+  hasMatchScore,
+  formatMatchScore
+} from '../utils/gameStatsLabels';
 import '../styles/wolfpack.css';
 
 const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab = 'Mon Profil' }) => {
@@ -1283,7 +1291,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                             <div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                 <strong style={{ color: '#fff', fontSize: '14px' }}>
-                                  {m.game} : Dark Wolf Team vs {m.opponent} ({m.format || 'BO3'})
+                                  {m.game} : {formatMatchTitle(m)} ({m.format || 'BO3'})
                                 </strong>
                                 <span
                                   style={{
@@ -1382,7 +1390,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                       </div>
                       <div>
                         <div style={{ fontSize: '15px', fontWeight: '700', color: '#ffffff' }}>
-                          {upcomingMatch.game} vs {upcomingMatch.opponent} ({upcomingMatch.format || 'BO3'})
+                          {upcomingMatch.game} : {formatMatchTitle(upcomingMatch)} ({upcomingMatch.format || 'BO3'})
                         </div>
                         <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
                           {new Date(upcomingMatch.matchDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} • {upcomingMatch.tournamentName}
@@ -1437,9 +1445,10 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     {myPlayedFinishedMatches.map((m) => {
                       const myStat = getMyStatInMatch(m);
-                      const mScoring = getGameScoringConfig(m.game);
-                      const isWin = (m.scoreDWT ?? 0) > (m.scoreOpponent ?? 0);
-                      const isDraw = (m.scoreDWT ?? 0) === (m.scoreOpponent ?? 0);
+                      const hasOpp = hasMatchOpponent(m);
+                      const showScore = hasMatchScore(m);
+                      const isWin = hasOpp && showScore && (m.scoreDWT ?? 0) > (m.scoreOpponent ?? 0);
+                      const isDraw = hasOpp && showScore && (m.scoreDWT ?? 0) === (m.scoreOpponent ?? 0);
                       return (
                         <div
                           key={m._id}
@@ -1458,11 +1467,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           <div style={{ flex: 1, minWidth: '240px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <span style={{ fontSize: '14px', fontWeight: '800', color: '#fff' }}>
-                                {mScoring.hasScore
-                                  ? `${m.game} : DWT ${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0} ${m.opponent}`
-                                  : `${m.game} : DWT vs ${m.opponent}`}
+                                {m.game} : {formatMatchTitle(m)}{showScore ? ` (${formatMatchScore(m)})` : ''}
                               </span>
-                              {mScoring.hasScore ? (
+                              {showScore && hasOpp ? (
                                 <span
                                   style={{
                                     fontSize: '10px',
@@ -1486,7 +1493,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                     color: '#38bdf8'
                                   }}
                                 >
-                                  BATTLE ROYALE • TERMINÉ
+                                  {hasOpp ? 'TERMINÉ' : 'SESSION MULTI-ÉQUIPES • TERMINÉE'}
                                 </span>
                               )}
                               {myStat?.mvpBadge && (
@@ -1754,8 +1761,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                             </span>
                           </div>
 
-                          {/* Winner Pick */}
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: '12px', alignItems: 'center', marginBottom: '14px' }}>
+                          {/* Winner Pick (ou pronostic Top / DWT si lobby multi-équipes sans adversaire unique) */}
+                          <div style={{ display: 'grid', gridTemplateColumns: hasMatchOpponent(m) ? '1fr auto 1fr' : '1fr', gap: '12px', alignItems: 'center', marginBottom: '14px' }}>
                             <button
                               type="button"
                               onClick={() => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedWinner: 'DWT' } }))}
@@ -1773,46 +1780,54 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               }}
                             >
                               <img src="/logo-dwt.png" alt="DWT" style={{ width: '26px', height: '26px', objectFit: 'contain' }} />
-                              <span style={{ fontWeight: '800', fontSize: '12px' }}>DARK WOLF TEAM</span>
+                              <span style={{ fontWeight: '800', fontSize: '12px' }}>
+                                {hasMatchOpponent(m) ? 'DARK WOLF TEAM' : `${formatMatchTitle(m)} — VICTOIRE / TOP 1 DWT`}
+                              </span>
                               {input.predictedWinner === 'DWT' && <span style={{ fontSize: '9px', color: '#ff4d4d', fontWeight: '800' }}>MON CHOIX ✓</span>}
                             </button>
 
-                            <span style={{ fontFamily: '"Orbitron", monospace', fontWeight: '800', color: '#64748b' }}>VS</span>
+                            {hasMatchOpponent(m) && (
+                              <>
+                                <span style={{ fontFamily: '"Orbitron", monospace', fontWeight: '800', color: '#64748b' }}>VS</span>
 
-                            <button
-                              type="button"
-                              onClick={() => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedWinner: m.opponent } }))}
-                              style={{
-                                padding: '12px',
-                                borderRadius: '8px',
-                                background: input.predictedWinner === m.opponent ? 'linear-gradient(135deg, rgba(56,189,248,0.2), rgba(0,0,0,0.5))' : 'rgba(255,255,255,0.02)',
-                                border: input.predictedWinner === m.opponent ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-                                color: '#fff',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                gap: '4px'
-                              }}
-                            >
-                              <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: '#1f2430', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '800', fontSize: '10px' }}>
-                                {m.opponent.slice(0, 3).toUpperCase()}
-                              </div>
-                              <span style={{ fontWeight: '800', fontSize: '12px' }}>{m.opponent}</span>
-                              {input.predictedWinner === m.opponent && <span style={{ fontSize: '9px', color: '#38bdf8', fontWeight: '800' }}>MON CHOIX ✓</span>}
-                            </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, predictedWinner: m.opponent } }))}
+                                  style={{
+                                    padding: '12px',
+                                    borderRadius: '8px',
+                                    background: input.predictedWinner === m.opponent ? 'linear-gradient(135deg, rgba(56,189,248,0.2), rgba(0,0,0,0.5))' : 'rgba(255,255,255,0.02)',
+                                    border: input.predictedWinner === m.opponent ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
+                                    color: '#fff',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: '4px'
+                                  }}
+                                >
+                                  <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: '#1f2430', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '800', fontSize: '10px' }}>
+                                    {m.opponent.slice(0, 3).toUpperCase()}
+                                  </div>
+                                  <span style={{ fontWeight: '800', fontSize: '12px' }}>{m.opponent}</span>
+                                  {input.predictedWinner === m.opponent && <span style={{ fontSize: '9px', color: '#38bdf8', fontWeight: '800' }}>MON CHOIX ✓</span>}
+                                </button>
+                              </>
+                            )}
                           </div>
 
                           {/* Score & MVP inputs */}
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', background: 'rgba(0,0,0,0.3)', padding: '12px', borderRadius: '8px', marginBottom: '12px' }}>
-                            {mScoring.hasScore ? (
+                            {mScoring.hasScore && hasMatchOpponent(m) && hasMatchScore(m) ? (
                               <div>
-                                <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '700' }}>Score Prédit</label>
+                                <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '700' }}>
+                                  Score Prédit ({getScoreFormConfig(m.game, m.format, true).unit})
+                                </label>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                   <input
                                     type="number"
                                     min="0"
-                                    max="10"
+                                    max="30"
                                     value={input.scoreDWT}
                                     onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreDWT: e.target.value } }))}
                                     style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
@@ -1821,7 +1836,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                   <input
                                     type="number"
                                     min="0"
-                                    max="10"
+                                    max="30"
                                     value={input.scoreOpponent}
                                     onChange={(e) => setPredictionInputs((prev) => ({ ...prev, [m._id]: { ...input, scoreOpponent: e.target.value } }))}
                                     style={{ width: '45px', padding: '5px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px', color: '#fff', textAlign: 'center', fontWeight: '800' }}
@@ -1830,7 +1845,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               </div>
                             ) : (
                               <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
-                                Mode Battle Royale ({m.game}) • Sans score d'équipe
+                                {hasMatchOpponent(m) ? `${m.game} • Score optionnel (pronostic Vainqueur & MVP)` : `${formatMatchTitle(m)} • Pronostic MVP`}
                               </div>
                             )}
 
@@ -2359,7 +2374,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                             <div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                 <span className="dash-item-title">
-                                  {m.game} : Dark Wolf vs {m.opponent}
+                                  {m.game} : {formatMatchTitle(m)}
                                 </span>
                                 <span
                                   style={{
@@ -2396,8 +2411,8 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
                               <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
                                 Tournoi : <strong style={{ color: '#cbd5e1' }}>{m.tournamentName || 'DWT Championship'}</strong> • Date : {new Date(m.matchDate).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                                {isFinished && getGameScoringConfig(m.game).hasScore && ` • Score Final : ${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0}`}
-                                {isFinished && !getGameScoringConfig(m.game).hasScore && ' • Partie terminée (Sans Score)'}
+                                {isFinished && hasMatchScore(m) && ` • Score Final : ${formatMatchScore(m)}`}
+                                {isFinished && !hasMatchScore(m) && ' • Partie terminée (Sans Score)'}
                                 {isCancelled && m.cancellationReason && ` • Motif : ${m.cancellationReason}`}
                               </div>
 

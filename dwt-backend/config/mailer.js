@@ -344,9 +344,11 @@ const sendMatchInvitationEmail = async ({ to, gamertag, match, originGame }) => 
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
   const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
   const html = matchInvitationTemplate({ gamertag, match, originGame, playerSpaceUrl });
+  const hasOpp = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  const matchSubjectPart = hasOpp ? `vs ${match.opponent}` : '(Multi-Equipes / Session)';
   return await sendEmail({
     to,
-    subject: `[DWT Match] Convocation : ${match?.game || ''} vs ${match?.opponent || ''} (${match?.tournamentName || 'DWT'})`,
+    subject: `[DWT Match] Convocation : ${match?.game || ''} ${matchSubjectPart} (${match?.tournamentName || 'DWT'})`,
     html
   });
 };
@@ -357,11 +359,13 @@ const sendMatchStatusUpdateEmail = async ({ to, gamertag, match, statusKind, rea
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
   const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
   const html = matchStatusUpdateTemplate({ gamertag, match, statusKind, reason, playerSpaceUrl });
+  const hasOpp = match?.hasOpponent !== false && Boolean(String(match?.opponent || '').trim());
+  const matchSubjectPart = hasOpp ? `vs ${match.opponent}` : '(Multi-Equipes / Session)';
   return await sendEmail({
     to,
     subject: statusKind === 'cancelled'
-      ? `[DWT Match Annule] ${match?.game || ''} vs ${match?.opponent || ''}`
-      : `[DWT Match Valide] ${match?.game || ''} vs ${match?.opponent || ''}`,
+      ? `[DWT Match Annule] ${match?.game || ''} ${matchSubjectPart}`
+      : `[DWT Match Valide] ${match?.game || ''} ${matchSubjectPart}`,
     html
   });
 };

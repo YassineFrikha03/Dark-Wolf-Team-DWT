@@ -150,4 +150,110 @@ export const getGameStatLabels = (gameName = '') => {
   };
 };
 
+export const hasMatchOpponent = (match = {}) => {
+  if (!match) return true;
+  if (match.hasOpponent === false) return false;
+  return Boolean(String(match.opponent || '').trim());
+};
+
+export const formatMatchTitle = (match = {}) => {
+  if (hasMatchOpponent(match)) {
+    return `Dark Wolf vs ${String(match.opponent).trim()}`;
+  }
+  if (match?.matchMode === 'internal_scrim') {
+    return 'Dark Wolf — Scrim Interne';
+  }
+  if (match?.matchMode === 'solo_ranked') {
+    return 'Dark Wolf — Session Ranked';
+  }
+  return 'Dark Wolf — Lobby Multi-Équipes';
+};
+
+export const getScoreFormConfig = (gameName = '', format = 'BO3', hasOpponent = true) => {
+  const base = getGameScoringConfig(gameName);
+  const g = (gameName || '').toLowerCase();
+  const fmt = String(format || 'BO3').toUpperCase();
+
+  if (base.presetType === 'football' || base.presetType === 'rocket') {
+    return {
+      unit: 'Buts',
+      dwtLabel: 'Buts Dark Wolf Team',
+      oppLabel: 'Buts Adversaire',
+      soloLabel: 'Buts / Score DWT',
+      maxHint: null,
+      hint: `Score en buts adapté au match de ${gameName || 'football'}.`
+    };
+  }
+
+  if (base.presetType === 'br_fps') {
+    return {
+      unit: 'Points / Kills',
+      dwtLabel: hasOpponent ? 'Points / Manche DWT' : 'Points / Éliminations DWT',
+      oppLabel: 'Points / Manche Adversaire',
+      soloLabel: 'Points / Éliminations DWT',
+      maxHint: null,
+      hint: 'Optionnel : renseignez uniquement si le tournoi utilise un score ou un classement.'
+    };
+  }
+
+  if (base.presetType === 'moba') {
+    return {
+      unit: 'Games',
+      dwtLabel: `Games gagnées DWT (${fmt})`,
+      oppLabel: `Games gagnées Adversaire (${fmt})`,
+      soloLabel: 'Games / Points DWT',
+      maxHint: fmt === 'BO1' ? 1 : fmt === 'BO5' ? 3 : 2,
+      hint: `Score par games (${fmt}) adapté à ${gameName || 'MOBA'}.`
+    };
+  }
+
+  if (fmt === 'BO1') {
+    return {
+      unit: 'Rounds',
+      dwtLabel: 'Rounds gagnés DWT (BO1)',
+      oppLabel: 'Rounds gagnés Adversaire',
+      soloLabel: 'Rounds / Score DWT',
+      maxHint: 30,
+      hint: 'Format BO1 : entrez les rounds gagnés (ex : 13 - 9).'
+    };
+  }
+
+  if (g.includes('valorant') || g.includes('cs') || g.includes('counter')) {
+    return {
+      unit: 'Cartes',
+      dwtLabel: `Cartes gagnées DWT (${fmt})`,
+      oppLabel: `Cartes gagnées Adversaire (${fmt})`,
+      soloLabel: 'Cartes / Score DWT',
+      maxHint: fmt === 'BO5' ? 3 : 2,
+      hint: `Format ${fmt} : suivi des cartes remportées sur la rencontre.`
+    };
+  }
+
+  return {
+    unit: base.scoreUnit || 'Points',
+    dwtLabel: 'Score Dark Wolf Team',
+    oppLabel: 'Score Adversaire',
+    soloLabel: 'Score DWT',
+    maxHint: null,
+    hint: 'Score adapté à la discipline jouée.'
+  };
+};
+
+export const hasMatchScore = (match = {}) => {
+  if (!match) return false;
+  if (match.scoreEnabled === false) return false;
+  if (match.scoreEnabled === true) return typeof match.scoreDWT === 'number';
+  const cfg = getGameScoringConfig(match.game);
+  return Boolean(cfg.hasScore && typeof match.scoreDWT === 'number');
+};
+
+export const formatMatchScore = (match = {}) => {
+  if (!hasMatchScore(match)) return '';
+  if (hasMatchOpponent(match) && typeof match.scoreOpponent === 'number') {
+    return `${match.scoreDWT} : ${match.scoreOpponent}`;
+  }
+  const spec = getScoreFormConfig(match.game, match.format, false);
+  return `${match.scoreDWT} ${spec.unit}${match.placement ? ` (${match.placement})` : ''}`;
+};
+
 export default getGameStatLabels;
