@@ -4,6 +4,12 @@ const User = require('../models/User');
 const authUserCache = new Map();
 const AUTH_CACHE_TTL_MS = 30 * 1000;
 
+const clearAuthUserCache = (userId) => {
+  if (userId) {
+    authUserCache.delete(String(userId));
+  }
+};
+
 // Middleware pour protéger les routes privées
 const protect = async (req, res, next) => {
   let token;
@@ -36,10 +42,34 @@ const protect = async (req, res, next) => {
         });
       }
 
+      if (req.user.isExpelled) {
+        return res.status(403).json({
+          success: false,
+          code: 'PLAYER_EXPELLED',
+          message: "Votre compte a ete definitivement retire de l'equipe suite a l'accumulation de 7 avertissements."
+        });
+      }
+
       if (!req.user.isActive) {
         return res.status(403).json({
           success: false,
+          code: 'ACCOUNT_DISABLED',
           message: 'Ce compte utilisateur a été désactivé'
+        });
+      }
+
+      if (
+        req.user.role !== 'admin' &&
+        req.user.spaceSuspendedUntil &&
+        new Date(req.user.spaceSuspendedUntil) > new Date()
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: 'SPACE_SUSPENDED',
+          spaceSuspendedUntil: req.user.spaceSuspendedUntil,
+          message: `Votre Espace Joueur est temporairement ferme pendant 2 semaines suite a 5 avertissements (reouverture le ${new Date(
+            req.user.spaceSuspendedUntil
+          ).toLocaleDateString('fr-FR')}).`
         });
       }
 
@@ -92,4 +122,4 @@ const optionalAuth = async (req, res, next) => {
   next();
 };
 
-module.exports = { protect, authorize, optionalAuth };
+module.exports = { protect, authorize, optionalAuth, clearAuthUserCache };

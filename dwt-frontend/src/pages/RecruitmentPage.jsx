@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import API from '../services/api';
 import { WolfLogo } from '../components/WolfLogo';
+import TeamRulesChecklistCard from '../components/TeamRulesChecklistCard';
 import {
   Gamepad2,
   Mail,
@@ -179,7 +180,8 @@ const RecruitmentPage = ({ onBackToSite }) => {
     rank: GAME_RANKS_CONFIG['Valorant']?.[0] || 'Radiant',
     rolePreference: GAME_ROLES_CONFIG['Valorant']?.[0] || 'Dueliste',
     trackerUrl: '',
-    experience: ''
+    experience: '',
+    acceptedRules: false
   });
 
   const [loading, setLoading] = useState(false);
@@ -268,6 +270,11 @@ const RecruitmentPage = ({ onBackToSite }) => {
 
     if (Number(formData.age) < 13) {
       setErrorMsg("L'âge minimum requis pour postuler est de 13 ans.");
+      return;
+    }
+
+    if (!formData.acceptedRules) {
+      setErrorMsg("Vous devez lire et accepter le reglement officiel de la Dark Wolf Team avant d envoyer votre candidature.");
       return;
     }
 
@@ -773,10 +780,16 @@ const RecruitmentPage = ({ onBackToSite }) => {
                 contenant la date, l'heure et le salon Discord de votre test de recrutement.
               </div>
 
+              {/* Reglement officiel obligatoire avant recrutement */}
+              <TeamRulesChecklistCard
+                acceptedRules={formData.acceptedRules}
+                onChangeAccepted={(val) => setFormData((prev) => ({ ...prev, acceptedRules: val }))}
+              />
+
               {/* Bouton de soumission */}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !formData.acceptedRules}
                 style={{
                   width: '100%',
                   background: 'linear-gradient(90deg, #cc2222 0%, #e60000 100%)',

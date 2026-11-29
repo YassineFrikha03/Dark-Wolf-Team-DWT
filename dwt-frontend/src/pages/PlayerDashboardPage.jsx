@@ -137,6 +137,17 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   // Filtres et RSVP pour Matchs & Scrims Joueur
   const [playerMatchFilter, setPlayerMatchFilter] = useState('my-game');
   const [scrimAttendance, setScrimAttendance] = useState({});
+  const [moderationStatus, setModerationStatus] = useState({
+    rules: [],
+    warnings: [],
+    sanctionState: null
+  });
+
+  const isPlayerMatchBanned = Boolean(
+    moderationStatus?.sanctionState?.isMatchBanned ||
+    moderationStatus?.sanctionState?.isSpaceSuspended ||
+    moderationStatus?.sanctionState?.isExpelled
+  );
 
   const handleRsvpMatch = async (matchId, status) => {
     try {
@@ -171,6 +182,13 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   };
 
   const handleToggleScrimAttendance = (scrimId, status) => {
+    if (status === 'confirmed' && isPlayerMatchBanned) {
+      showToast(
+        `${moderationStatus?.sanctionState?.sanctionLabel || 'Suspension matchs active'} : participation interdite meme aux matchs amicaux / scrims.`,
+        'error'
+      );
+      return;
+    }
     setScrimAttendance((prev) => ({
       ...prev,
       [scrimId]: status
@@ -230,6 +248,18 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setMyPredictions(myPredRes.data?.predictions || []);
       setNotifications(notifRes.data?.notifications || []);
       setUnreadNotifCount(notifRes.data?.unreadCount || 0);
+
+      API.get('/moderation/my-status')
+        .then((modRes) => {
+          if (modRes?.data?.success) {
+            setModerationStatus({
+              rules: modRes.data.rules || [],
+              warnings: modRes.data.warnings || [],
+              sanctionState: modRes.data.sanctionState || null
+            });
+          }
+        })
+        .catch(() => {});
 
       // Initialiser les choix de pronostics par défaut
       const matchesList = matchesRes.data?.matches || [];
@@ -593,7 +623,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setUnreadNotifCount((prev) => Math.max(0, prev - 1));
 
       // Navigation contextuelle
-      if (notif.type === 'credential_change' || notif.metadata?.credentialRequestId) {
+      if (notif.type === 'disciplinary_warning' || notif.metadata?.warningId) {
+        setActiveNav('Kit Joueur & Charte');
+      } else if (notif.type === 'credential_change' || notif.metadata?.credentialRequestId) {
         setActiveNav('Mon Profil');
         setShowCredentialModal(true);
       } else if (notif.type === 'gift_announcement' || notif.metadata?.giftId) {
@@ -1103,7 +1135,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           title="Cliquer pour voir et marquer comme lu"
                         >
                           <div style={{ marginTop: '2px', flexShrink: 0 }}>
-                            {n.type === 'credential_change' ? (
+                            {n.type === 'disciplinary_warning' ? (
+                              <AlertTriangle size={18} color="#ef4444" />
+                            ) : n.type === 'credential_change' ? (
                               <KeyRound size={18} color="#38bdf8" />
                             ) : n.type === 'gift_announcement' ? (
                               <Gift size={18} color="#f59e0b" />
@@ -1287,6 +1321,47 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
             </div>
           </div>
 
+          {/* ALERTE DISCIPLINAIRE SI AVERTISSEMENTS OU SUSPENSION MATCHS */}
+          {moderationStatus?.sanctionState && moderationStatus.sanctionState.warningCount > 0 && (
+            <div
+              style={{
+                background: isPlayerMatchBanned ? 'rgba(230, 0, 0, 0.14)' : 'rgba(245, 158, 11, 0.1)',
+                border: isPlayerMatchBanned ? '1px solid rgba(239, 68, 68, 0.6)' : '1px solid rgba(245, 158, 11, 0.45)',
+                borderRadius: '10px',
+                padding: '12px 16px',
+                marginBottom: '16px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <AlertTriangle size={18} color={isPlayerMatchBanned ? '#ef4444' : '#fbbf24'} />
+                <div style={{ fontSize: '12px', color: '#f8fafc', lineHeight: 1.45 }}>
+                  <strong>
+                    Suivi Discipline : {moderationStatus.sanctionState.warningCount} / 7 avertissement(s)
+                  </strong>{' '}
+                  — {moderationStatus.sanctionState.sanctionLabel}.
+                  {isPlayerMatchBanned && (
+                    <span style={{ display: 'block', color: '#fca5a5', marginTop: '2px' }}>
+                      Participation aux tournois et matchs (meme amicaux / scrims) temporairement bloquee.
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-mark-read"
+                onClick={() => setActiveNav('Kit Joueur & Charte')}
+                style={{ fontSize: '11px' }}
+              >
+                Voir mon dossier & reglement
+              </button>
+            </div>
+          )}
+
           {/* =========================================================================
               VUE 1 : MON PROFIL (IDENTITY, CADRES, STATS, PROCHAINS MATCHS)
               ========================================================================= */}
@@ -1383,6 +1458,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                             <button
                               type="button"
+                              disabled={isPlayerMatchBanned}
                               onClick={() => handleRsvpMatch(m._id, 'confirmed')}
                               style={{
                                 background: isAccepted ? '#16a34a' : 'rgba(34, 197, 94, 0.18)',
@@ -1392,14 +1468,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 borderRadius: '6px',
                                 fontSize: '12px',
                                 fontWeight: '800',
-                                cursor: 'pointer',
+                                cursor: isPlayerMatchBanned ? 'not-allowed' : 'pointer',
+                                opacity: isPlayerMatchBanned ? 0.5 : 1,
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '5px'
                               }}
+                              title={isPlayerMatchBanned ? 'Participation bloquee pendant votre suspension' : ''}
                             >
                               <Check size={14} />
-                              <span>{isAccepted ? 'Accepté' : 'Accepter le Match'}</span>
+                              <span>{isAccepted ? 'Accepté' : isPlayerMatchBanned ? 'Suspendu' : 'Accepter le Match'}</span>
                             </button>
                             <button
                               type="button"
@@ -2565,6 +2643,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               <>
                                 <button
                                   type="button"
+                                  disabled={isPlayerMatchBanned}
                                   onClick={() => handleRsvpMatch(m._id, 'confirmed')}
                                   style={{
                                     background: isConfirmed ? '#16a34a' : 'rgba(34, 197, 94, 0.16)',
@@ -2574,14 +2653,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                     borderRadius: '6px',
                                     fontSize: '12px',
                                     fontWeight: '800',
-                                    cursor: 'pointer',
+                                    cursor: isPlayerMatchBanned ? 'not-allowed' : 'pointer',
+                                    opacity: isPlayerMatchBanned ? 0.5 : 1,
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: '6px'
                                   }}
+                                  title={isPlayerMatchBanned ? 'Suspension matchs active' : ''}
                                 >
                                   <Check size={14} />
-                                  <span>{isConfirmed ? 'Accepté' : 'Accepter'}</span>
+                                  <span>{isConfirmed ? 'Accepté' : isPlayerMatchBanned ? 'Suspendu' : 'Accepter'}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -2968,27 +3049,44 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 ))}
               </div>
 
-              {/* Les 5 Règles d'Or de la Meute */}
+              {/* Reglement Officiel & Dossier Disciplinaire Dynamique */}
               <div style={{ background: '#05070c', border: '1px solid #1e293b', borderRadius: '10px', padding: '20px', marginTop: '10px' }}>
-                <h4 style={{ margin: '0 0 14px 0', fontSize: '14px', fontWeight: '800', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Les 5 Règles d'Or du Joueur Dark Wolf Team :
-                </h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: '800', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    Reglement Officiel Dark Wolf Team & Bareme des Sanctions :
+                  </h4>
+                  <span style={{ fontSize: '12px', fontWeight: '800', padding: '4px 10px', borderRadius: '999px', background: isPlayerMatchBanned ? 'rgba(230,0,0,0.18)' : 'rgba(34,197,94,0.14)', color: isPlayerMatchBanned ? '#f87171' : '#4ade80', border: isPlayerMatchBanned ? '1px solid #ef4444' : '1px solid rgba(34,197,94,0.4)' }}>
+                    Vos Avertissements : {moderationStatus?.sanctionState?.warningCount || 0} / 7
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginBottom: '16px', fontSize: '11px' }}>
+                  <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: '8px', padding: '10px', color: '#fde68a' }}>
+                    <strong>3 Avertissements :</strong> Interdiction de participer aux tournois et matchs (meme amicaux) pendant <strong>1 semaine</strong>.
+                  </div>
+                  <div style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.35)', borderRadius: '8px', padding: '10px', color: '#fed7aa' }}>
+                    <strong>5 Avertissements :</strong> Fermeture de votre <strong>Espace Joueur pendant 2 semaines</strong>.
+                  </div>
+                  <div style={{ background: 'rgba(230,0,0,0.1)', border: '1px solid rgba(230,0,0,0.4)', borderRadius: '8px', padding: '10px', color: '#fecaca' }}>
+                    <strong>7 Avertissements :</strong> Retrait et sortie definitive de l equipe Dark Wolf Team.
+                  </div>
+                </div>
+
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', fontSize: '12px', color: '#cbd5e1' }}>
-                  <div style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
-                    <strong style={{ color: '#fff' }}>1. Ponctualité Stricte :</strong> Connexion sur le Discord vocal au moins 10 minutes avant chaque scrim ou match officiel.
-                  </div>
-                  <div style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
-                    <strong style={{ color: '#fff' }}>2. Zéro Toxicité :</strong> Communication constructive et sang-froid en toutes circonstances, même en situation difficile.
-                  </div>
-                  <div style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
-                    <strong style={{ color: '#fff' }}>3. Engagement d'Entraînement :</strong> Maintien actif du rang individuel et présence obligatoire aux sessions tactiques.
-                  </div>
-                  <div style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
-                    <strong style={{ color: '#fff' }}>4. Image de la Structure :</strong> Port des couleurs de l'équipe lors des compétitions et streams officiels.
-                  </div>
+                  {(moderationStatus?.rules || []).map((r, i) => (
+                    <div key={r._id || i} style={{ background: 'rgba(255,255,255,0.02)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)' }}>
+                      <strong style={{ color: '#fff' }}>{i + 1}. {r.title} :</strong>{' '}
+                      {r.tunisianCodeLabel && (
+                        <span style={{ display: 'inline-block', fontSize: '10px', padding: '1px 6px', borderRadius: '4px', background: 'rgba(230,0,0,0.16)', color: '#fca5a5', marginRight: '4px' }}>
+                          {r.tunisianCodeLabel}
+                        </span>
+                      )}
+                      {r.description}
+                    </div>
+                  ))}
                   <div style={{ background: 'rgba(230,0,0,0.08)', padding: '12px', borderRadius: '6px', borderLeft: '3px solid var(--red-primary)', gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                     <div>
-                      <strong style={{ color: '#fff' }}>5. Règle du Pseudo Unifié (Obligatoire) :</strong>{' '}
+                      <strong style={{ color: '#fff' }}>Regle du Pseudo Unifie (Obligatoire) :</strong>{' '}
                       Votre pseudonyme doit être strictement identique dans votre <strong>Espace Joueur DWT</strong>, sur votre compte <strong>Discord officiel</strong> et dans <strong>tous les jeux</strong> auxquels vous participez ({user?.gamertag || 'Gamertag'}).
                     </div>
                     <button
@@ -2997,10 +3095,26 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                       onClick={() => setShowEditProfileModal(true)}
                       style={{ padding: '6px 12px', fontSize: '11px', whiteSpace: 'nowrap' }}
                     >
-                      {computeUnifiedNicknameCheck(user || {}).compliant ? 'Identité Certifiée' : 'Synchroniser mon Pseudo →'}
+                      {computeUnifiedNicknameCheck(user || {}).compliant ? 'Identité Certifiée' : 'Synchroniser mon Pseudo ->'}
                     </button>
                   </div>
                 </div>
+
+                {(moderationStatus?.warnings || []).length > 0 && (
+                  <div style={{ marginTop: '16px', borderTop: '1px solid #1e293b', paddingTop: '12px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: '800', color: '#fbbf24', marginBottom: '8px' }}>
+                      Historique de vos avertissements ({moderationStatus.warnings.length})
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {moderationStatus.warnings.map((w) => (
+                        <div key={w._id} style={{ background: '#070a12', border: '1px solid #1e293b', borderRadius: '6px', padding: '8px 10px', fontSize: '11px', color: '#cbd5e1', opacity: w.isRevoked ? 0.55 : 1 }}>
+                          <strong style={{ color: '#fff' }}>Avertissement #{w.warningNumberAtIssue}</strong>
+                          {w.isRevoked ? ' [ANNULE] ' : ' '} — {w.ruleTitle} | Motif : {w.reason} ({new Date(w.createdAt).toLocaleDateString('fr-FR')})
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

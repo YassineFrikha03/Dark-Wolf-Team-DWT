@@ -14,7 +14,7 @@ router.get('/recipients', protect, authorize('admin', 'moderator'), async (req, 
   try {
     const [players, users] = await Promise.all([
       Player.find({ isActive: true }).select('gamertag realName game role avatar isStarter').sort({ game: 1, gamertag: 1 }),
-      User.find().select('gamertag email role avatar favoriteGame').sort({ gamertag: 1 })
+      User.find().select('gamertag email role avatar favoriteGame warningCount matchBanUntil spaceSuspendedUntil isExpelled isActive').sort({ gamertag: 1 })
     ]);
 
     res.status(200).json({

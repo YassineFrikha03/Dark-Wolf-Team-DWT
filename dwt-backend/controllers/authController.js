@@ -29,7 +29,7 @@ const generateToken = (id) => {
 // @access  Public
 const register = async (req, res, next) => {
   try {
-    const { gamertag, email, password } = req.body;
+    const { gamertag, email, password, acceptedRules } = req.body;
 
     if (!gamertag || !email) {
       return res.status(400).json({
@@ -38,8 +38,24 @@ const register = async (req, res, next) => {
       });
     }
 
+    if (!acceptedRules) {
+      return res.status(400).json({
+        success: false,
+        message: "Vous devez lire et accepter les regles officielles de la Dark Wolf Team avant de vous inscrire ou postuler."
+      });
+    }
+
     const cleanEmail = email.toLowerCase().trim();
     const cleanGamertag = gamertag.trim();
+
+    // Empecher la reinscription d'un membre definitivement exclu (7 avertissements)
+    const expelledAccount = await User.findOne({ email: cleanEmail, isExpelled: true });
+    if (expelledAccount) {
+      return res.status(403).json({
+        success: false,
+        message: "Ce compte a ete definitivement exclu de l'equipe suite a 7 avertissements."
+      });
+    }
 
     // Verification si l'email existe deja
     const emailExists = await User.findOne({ email: cleanEmail });
@@ -92,7 +108,8 @@ const register = async (req, res, next) => {
       password: generatedPassword,
       role: 'player',
       discordTag: acceptedApp.discordTag || '',
-      favoriteGame: acceptedApp.game || 'Valorant'
+      favoriteGame: acceptedApp.game || 'Valorant',
+      acceptedTeamRulesAt: acceptedApp.acceptedRulesAt || new Date()
     });
 
     const token = generateToken(user._id);
@@ -211,6 +228,29 @@ const login = async (req, res, next) => {
       });
     }
 
+    if (user.isExpelled) {
+      return res.status(403).json({
+        success: false,
+        code: 'PLAYER_EXPELLED',
+        message: "Vous avez accumule 7 avertissements et avez ete definitivement exclu de la Dark Wolf Team."
+      });
+    }
+
+    if (
+      user.role !== 'admin' &&
+      user.spaceSuspendedUntil &&
+      new Date(user.spaceSuspendedUntil) > new Date()
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'SPACE_SUSPENDED',
+        spaceSuspendedUntil: user.spaceSuspendedUntil,
+        message: `Votre Espace Joueur est temporairement ferme pendant 2 semaines suite a 5 avertissements (reouverture le ${new Date(
+          user.spaceSuspendedUntil
+        ).toLocaleDateString('fr-FR')}).`
+      });
+    }
+
     if (!user.isActive) {
       return res.status(403).json({
         success: false,
@@ -256,7 +296,11 @@ const login = async (req, res, next) => {
         unifiedNicknameConfirmed: Boolean(user.unifiedNicknameConfirmed),
         dailyCheckIn: user.dailyCheckIn,
         activityScores: user.activityScores,
-        nicknameStatus: getUnifiedNicknameStatus(user)
+        nicknameStatus: getUnifiedNicknameStatus(user),
+        warningCount: user.warningCount || 0,
+        matchBanUntil: user.matchBanUntil || null,
+        spaceSuspendedUntil: user.spaceSuspendedUntil || null,
+        isExpelled: Boolean(user.isExpelled)
       }
     });
   } catch (error) {

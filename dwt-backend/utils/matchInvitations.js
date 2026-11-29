@@ -3,6 +3,7 @@ const Player = require('../models/Player');
 const Application = require('../models/Application');
 const Notification = require('../models/Notification');
 const { formatMatchOpponentDisplay } = require('./gameScoringRules');
+const { getUserSanctionState } = require('./sanctionHelpers');
 const {
   sendMatchInvitationEmail,
   sendMatchStatusUpdateEmail
@@ -297,11 +298,53 @@ const notifyInvitedPlayersOfMatchDecision = async (match, statusKind, reason = '
   return { notificationsCreated, emailsSent };
 };
 
+/**
+ * Verifie si certains joueurs selectionnes font l'objet d'une sanction disciplinaire
+ * bloquant la participation aux tournois ou matchs (meme amicaux).
+ */
+const findSanctionedInvitedPlayers = async (candidates = []) => {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+
+  const userIds = candidates.map((c) => c?.userId).filter(Boolean);
+  const emails = candidates.map((c) => String(c?.email || '').trim().toLowerCase()).filter(Boolean);
+  const tags = candidates.map((c) => String(c?.gamertag || '').trim()).filter(Boolean);
+
+  const orConds = [];
+  if (userIds.length) orConds.push({ _id: { $in: userIds } });
+  if (emails.length) orConds.push({ email: { $in: emails } });
+  if (tags.length) {
+    orConds.push({ gamertag: { $in: tags.map((t) => new RegExp(`^${escapeRegex(t)}$`, 'i')) } });
+  }
+  if (orConds.length === 0) return [];
+
+  const users = await User.find({ $or: orConds })
+    .select('_id gamertag email warningCount matchBanUntil spaceSuspendedUntil isExpelled')
+    .lean();
+
+  const blocked = [];
+  const seen = new Set();
+  for (const u of users) {
+    const state = getUserSanctionState(u);
+    if (state.isExpelled || state.isSpaceSuspended || state.isMatchBanned) {
+      const k = String(u._id);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      blocked.push({
+        userId: u._id,
+        gamertag: u.gamertag,
+        ...state
+      });
+    }
+  }
+  return blocked;
+};
+
 module.exports = {
   formatMatchDateFr,
   resolveInvitedCandidates,
   syncConfirmedPlayersFromInvites,
   findUserInvitationIndex,
   dispatchMatchInvitations,
-  notifyInvitedPlayersOfMatchDecision
+  notifyInvitedPlayersOfMatchDecision,
+  findSanctionedInvitedPlayers
 };

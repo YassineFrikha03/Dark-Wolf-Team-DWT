@@ -61,6 +61,7 @@ import {
   Radio,
   Monitor,
   ShieldCheck,
+  ShieldAlert,
   Ban,
   XCircle,
   Gift
@@ -74,6 +75,7 @@ import CustomizerModal from '../customizer/CustomizerModal';
 import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
 import GiftsAdminSection from '../components/GiftsAdminSection';
 import CredentialRequestsAdminSection from '../components/CredentialRequestsAdminSection';
+import ModerationAdminSection from '../components/ModerationAdminSection';
 import MatchCandidatePicker from '../components/MatchCandidatePicker';
 import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -2700,6 +2702,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     { label: 'Boutique & Ventes', icon: <ShoppingBag size={18} /> },
     { label: 'Studio Custom', icon: <Palette size={18} />, badge: customGearList.length },
     { label: 'Messagerie & Contact', icon: <MessageSquare size={18} />, badge: totalUnreadMessages },
+    { label: 'Controle & Discipline', icon: <ShieldAlert size={18} /> },
     { label: 'Actualités', icon: <FileText size={18} /> },
     { label: 'Paramètres', icon: <Settings size={18} /> },
   ];
@@ -6530,6 +6533,13 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 showToast={showToast}
                 openConfirm={openConfirm}
               />
+            </SectionErrorBoundary>
+          )}
+
+          {/* TAB: CONTROLE CONVERSATIONS, DISCIPLINE & REGLES */}
+          {activeNav === 'Controle & Discipline' && (
+            <SectionErrorBoundary sectionName="Controle & Discipline" onReset={fetchAllData}>
+              <ModerationAdminSection showToast={showToast} />
             </SectionErrorBoundary>
           )}
 

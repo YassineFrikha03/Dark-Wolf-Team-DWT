@@ -82,6 +82,35 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    // Systeme disciplinaire, avertissements & sanctions progressives
+    warningCount: {
+      type: Number,
+      default: 0
+    },
+    matchBanUntil: {
+      type: Date,
+      default: null
+    },
+    spaceSuspendedUntil: {
+      type: Date,
+      default: null
+    },
+    isExpelled: {
+      type: Boolean,
+      default: false
+    },
+    expelledAt: {
+      type: Date,
+      default: null
+    },
+    lastWarningAt: {
+      type: Date,
+      default: null
+    },
+    acceptedTeamRulesAt: {
+      type: Date,
+      default: null
+    },
     // Profil Joueur & Membre étendu + Politique Pseudo Unifié
     realName: {
       type: String,

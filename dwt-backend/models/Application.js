@@ -87,6 +87,14 @@ const applicationSchema = new mongoose.Schema(
     adminNotes: {
       type: String,
       default: ''
+    },
+    acceptedRules: {
+      type: Boolean,
+      default: false
+    },
+    acceptedRulesAt: {
+      type: Date,
+      default: null
     }
   },
   { timestamps: true }

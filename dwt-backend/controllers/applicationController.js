@@ -29,7 +29,8 @@ const submitApplication = async (req, res, next) => {
       rank,
       rolePreference,
       experience,
-      trackerUrl
+      trackerUrl,
+      acceptedRules
     } = req.body;
 
     if (!gamertag || !email || !discordTag || !age || !game || !rank || !experience) {
@@ -39,7 +40,22 @@ const submitApplication = async (req, res, next) => {
       });
     }
 
+    if (!acceptedRules) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vous devez lire et accepter les regles officielles de la Dark Wolf Team avant de deposer votre candidature.'
+      });
+    }
+
     const cleanEmail = email.toLowerCase().trim();
+
+    const expelledUser = await User.findOne({ email: cleanEmail, isExpelled: true });
+    if (expelledUser) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ce compte a ete definitivement exclu de l equipe suite a 7 avertissements et ne peut plus postuler.'
+      });
+    }
 
     // Verifier si une candidature existe deja pour cet email ou discord
     let application = await Application.findOne({
@@ -56,6 +72,8 @@ const submitApplication = async (req, res, next) => {
       application.rolePreference = rolePreference || 'Flexible';
       application.experience = experience;
       if (trackerUrl) application.trackerUrl = trackerUrl;
+      application.acceptedRules = true;
+      application.acceptedRulesAt = new Date();
       // Remettre en pending si ce n'etait pas deja accepte
       if (application.status !== 'accepted') {
         application.status = 'pending';
@@ -71,7 +89,9 @@ const submitApplication = async (req, res, next) => {
         rank,
         rolePreference: rolePreference || 'Flexible',
         experience,
-        trackerUrl: trackerUrl || ''
+        trackerUrl: trackerUrl || '',
+        acceptedRules: true,
+        acceptedRulesAt: new Date()
       });
     }
 

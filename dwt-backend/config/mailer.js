@@ -22,7 +22,8 @@ const {
   giftWinnerTemplate,
   credentialOldEmailCodeTemplate,
   credentialNewEmailInviteTemplate,
-  credentialChangedAlertTemplate
+  credentialChangedAlertTemplate,
+  disciplinaryWarningTemplate
 } = require('../utils/emailTemplates');
 
 let transporter = null;
@@ -466,6 +467,34 @@ const sendCredentialChangedAlertEmail = async ({
   });
 };
 
+// 22. Avertissement disciplinaire et notification de sanction progressive
+const sendDisciplinaryWarningEmail = async ({
+  to,
+  gamertag,
+  ruleTitle,
+  reason,
+  warningCount,
+  triggeredSanction,
+  sanctionUntil,
+  messageExcerpt
+}) => {
+  if (!to) return { success: false, skipped: true };
+  const html = disciplinaryWarningTemplate({
+    gamertag,
+    ruleTitle,
+    reason,
+    warningCount,
+    triggeredSanction,
+    sanctionUntil,
+    messageExcerpt
+  });
+  return await sendEmail({
+    to,
+    subject: `[DWT Discipline] Avertissement #${warningCount} - ${gamertag}`,
+    html
+  });
+};
+
 module.exports = {
   sendEmail,
   sendRecruitmentInviteEmail,
@@ -490,5 +519,6 @@ module.exports = {
   sendGiftWinnerEmail,
   sendCredentialOldEmailCodeEmail,
   sendCredentialNewEmailInviteEmail,
-  sendCredentialChangedAlertEmail
+  sendCredentialChangedAlertEmail,
+  sendDisciplinaryWarningEmail
 };

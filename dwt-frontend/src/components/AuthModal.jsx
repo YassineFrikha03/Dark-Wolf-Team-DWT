@@ -3,6 +3,7 @@ import { X, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import API from '../services/api';
 import { DiscordIcon, GoogleIcon } from './SocialIcons';
+import TeamRulesChecklistCard from './TeamRulesChecklistCard';
 
 const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRecruitment }) => {
   const [tab, setTab] = useState(initialTab); // 'login' | 'register' | 'recovery'
@@ -10,7 +11,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
 
   const [loginData, setLoginData] = useState({ identifier: '', password: '' });
   const [showLoginPassword, setShowLoginPassword] = useState(false);
-  const [regData, setRegData] = useState({ gamertag: '', email: '', password: '' });
+  const [regData, setRegData] = useState({ gamertag: '', email: '', password: '', acceptedRules: false });
 
   const [recoveryStep, setRecoveryStep] = useState(1); // 1: Email, 2: Code
   const [recoveryIdentifier, setRecoveryIdentifier] = useState('');
@@ -57,6 +58,10 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
     setErrorMsg('');
     setSuccessMsg('');
     setRecruitmentNotice(null);
+    if (!regData.acceptedRules) {
+      setErrorMsg("Vous devez lire et accepter le reglement officiel de la Dark Wolf Team avant de vous inscrire ou postuler.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await API.post('/auth/register', regData);
@@ -443,7 +448,13 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
                 />
               </div>
 
-              <button type="submit" className="bmsubmit" disabled={loading} style={{ marginTop: '8px' }}>
+              <TeamRulesChecklistCard
+                acceptedRules={regData.acceptedRules}
+                onChangeAccepted={(val) => setRegData((prev) => ({ ...prev, acceptedRules: val }))}
+                compact
+              />
+
+              <button type="submit" className="bmsubmit" disabled={loading || !regData.acceptedRules} style={{ marginTop: '8px' }}>
                 {loading ? 'Vérification en cours...' : 'Vérifier & Postuler au Test'}
               </button>
             </form>

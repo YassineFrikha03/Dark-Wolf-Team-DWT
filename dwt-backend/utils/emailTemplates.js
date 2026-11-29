@@ -810,6 +810,57 @@ const credentialChangedAlertTemplate = ({ gamertag, oldEmail, newEmail, requestT
   return baseEmailWrapper('Confirmation de modification Email / Mot de passe - Dark Wolf Team', content);
 };
 
+// 22. Notification officielle d'avertissement et sanction disciplinaire
+const disciplinaryWarningTemplate = ({
+  gamertag,
+  ruleTitle,
+  reason,
+  warningCount,
+  triggeredSanction,
+  sanctionUntil,
+  messageExcerpt
+}) => {
+  let sanctionBoxHtml = `
+    <div class="info-box">
+      <p style="margin: 4px 0;"><strong>Statut disciplinaire :</strong> Rappel a l'ordre officiel (${warningCount} / 7 avertissements).</p>
+      <p style="margin: 4px 0; font-size: 12px; color: #cbd5e1;">Rappel du bareme : 3 avertissements = suspension matchs & tournois (1 semaine) ; 5 avertissements = fermeture Espace Joueur (2 semaines) ; 7 avertissements = exclusion definitive de l'equipe.</p>
+    </div>
+  `;
+
+  if (triggeredSanction === 'match_ban_1w') {
+    sanctionBoxHtml = `
+      <div class="info-box" style="border-color: #f59e0b;">
+        <p style="margin: 4px 0; color: #fbbf24;"><strong>SANCTION PALIER 3 AVERTISSEMENTS :</strong> Interdiction de participer aux tournois et aux matchs (meme amicaux) pendant <strong>1 semaine</strong> (jusqu'au ${sanctionUntil ? new Date(sanctionUntil).toLocaleString('fr-FR') : '7 jours'}).</p>
+      </div>
+    `;
+  } else if (triggeredSanction === 'space_closed_2w') {
+    sanctionBoxHtml = `
+      <div class="info-box" style="border-color: #ef4444;">
+        <p style="margin: 4px 0; color: #f87171;"><strong>SANCTION PALIER 5 AVERTISSEMENTS :</strong> Fermeture temporaire de votre <strong>Espace Joueur</strong> et interdiction de matchs pendant <strong>2 semaines</strong> (reouverture le ${sanctionUntil ? new Date(sanctionUntil).toLocaleString('fr-FR') : '14 jours'}).</p>
+      </div>
+    `;
+  } else if (triggeredSanction === 'expelled') {
+    sanctionBoxHtml = `
+      <div class="info-box" style="border-color: #dc2626;">
+        <p style="margin: 4px 0; color: #ef4444;"><strong>SANCTION FINALE (7 AVERTISSEMENTS) :</strong> Exclusion definitive de la <strong>Dark Wolf Team</strong>. Votre acces et votre place dans le roster ont ete clotures.</p>
+      </div>
+    `;
+  }
+
+  const content = `
+    <h2 style="color: #ef4444;">Avertissement Officiel - Discipline Dark Wolf Team</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>Suite au controle de respect des regles de la meute, l'administration vous a attribue un avertissement disciplinaire (Total actuel : <strong>${warningCount} / 7</strong>).</p>
+    <div class="info-box">
+      <p style="margin: 4px 0;"><strong>Regle concernee :</strong> ${ruleTitle}</p>
+      <p style="margin: 4px 0;"><strong>Motif constate :</strong> ${reason}</p>
+      ${messageExcerpt ? `<p style="margin: 4px 0;"><strong>Extrait releve :</strong> "${messageExcerpt}"</p>` : ''}
+    </div>
+    ${sanctionBoxHtml}
+  `;
+  return baseEmailWrapper(`[DWT Discipline] Avertissement #${warningCount} - ${gamertag}`, content);
+};
+
 module.exports = {
   recruitmentInviteTemplate,
   applicationSubmittedTemplate,
@@ -833,5 +884,6 @@ module.exports = {
   giftWinnerTemplate,
   credentialOldEmailCodeTemplate,
   credentialNewEmailInviteTemplate,
-  credentialChangedAlertTemplate
+  credentialChangedAlertTemplate,
+  disciplinaryWarningTemplate
 };

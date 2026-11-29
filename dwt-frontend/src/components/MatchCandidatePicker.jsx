@@ -26,6 +26,14 @@ const MatchCandidatePicker = ({
       const tag = String(u.gamertag || u.name || '').trim();
       if (!tag) return;
       const key = tag.toLowerCase();
+      const now = new Date();
+      const matchBanUntil = u.matchBanUntil ? new Date(u.matchBanUntil) : null;
+      const spaceSuspendedUntil = u.spaceSuspendedUntil ? new Date(u.spaceSuspendedUntil) : null;
+      const isExpelled = Boolean(u.isExpelled);
+      const isSpaceSuspended = !isExpelled && Boolean(spaceSuspendedUntil && spaceSuspendedUntil > now);
+      const isMatchBanned = !isExpelled && (isSpaceSuspended || Boolean(matchBanUntil && matchBanUntil > now));
+      const sanctionEnd = isSpaceSuspended ? spaceSuspendedUntil : matchBanUntil;
+
       byTag.set(key, {
         key,
         userId: u._id,
@@ -34,7 +42,12 @@ const MatchCandidatePicker = ({
         email: u.email || '',
         originGame: u.favoriteGame || 'Membre DWT',
         accountRole: u.role || 'user',
-        isRosterPlayer: false
+        isRosterPlayer: false,
+        warningCount: u.warningCount || 0,
+        isExpelled,
+        isSpaceSuspended,
+        isMatchBanned,
+        sanctionEnd
       });
     });
 
@@ -52,7 +65,12 @@ const MatchCandidatePicker = ({
         originGame: p.game || prev.originGame || 'DWT',
         accountRole: prev.accountRole || 'player',
         isRosterPlayer: true,
-        rosterRole: p.role || ''
+        rosterRole: p.role || '',
+        warningCount: prev.warningCount || 0,
+        isExpelled: Boolean(prev.isExpelled),
+        isSpaceSuspended: Boolean(prev.isSpaceSuspended),
+        isMatchBanned: Boolean(prev.isMatchBanned),
+        sanctionEnd: prev.sanctionEnd || null
       });
     });
 
@@ -188,10 +206,19 @@ const MatchCandidatePicker = ({
         {filteredCandidates.map((c) => {
           const isSelected = selectedKeys.has(c.key);
           const sameGame = isSameGame(c.originGame);
+          const isSanctioned = Boolean(c.isExpelled || c.isSpaceSuspended || c.isMatchBanned);
+          const sanctionTag = c.isExpelled
+            ? 'Exclu (7/7)'
+            : c.isSpaceSuspended
+              ? 'Espace Ferme'
+              : c.isMatchBanned
+                ? 'Ban Matchs 1 sem'
+                : null;
           return (
             <button
               key={c.key}
               type="button"
+              disabled={isSanctioned && !isSelected}
               onClick={() => toggleCandidate(c)}
               style={{
                 display: 'inline-flex',
@@ -201,18 +228,31 @@ const MatchCandidatePicker = ({
                 borderRadius: '6px',
                 fontSize: '11px',
                 fontWeight: '700',
-                cursor: 'pointer',
-                background: isSelected ? 'rgba(34, 197, 94, 0.2)' : '#0d121f',
-                border: isSelected
-                  ? '1px solid #22c55e'
-                  : !sameGame
-                    ? '1px solid rgba(56, 189, 248, 0.35)'
-                    : '1px solid rgba(255,255,255,0.12)',
-                color: isSelected ? '#4ade80' : '#cbd5e1'
+                cursor: isSanctioned && !isSelected ? 'not-allowed' : 'pointer',
+                opacity: isSanctioned && !isSelected ? 0.55 : 1,
+                background: isSanctioned
+                  ? 'rgba(230, 0, 0, 0.14)'
+                  : isSelected
+                    ? 'rgba(34, 197, 94, 0.2)'
+                    : '#0d121f',
+                border: isSanctioned
+                  ? '1px solid rgba(230, 0, 0, 0.5)'
+                  : isSelected
+                    ? '1px solid #22c55e'
+                    : !sameGame
+                      ? '1px solid rgba(56, 189, 248, 0.35)'
+                      : '1px solid rgba(255,255,255,0.12)',
+                color: isSanctioned ? '#fca5a5' : isSelected ? '#4ade80' : '#cbd5e1'
               }}
-              title={c.email ? `Email : ${c.email}` : 'Notification Espace Joueur uniquement'}
+              title={
+                isSanctioned
+                  ? `${sanctionTag}${c.sanctionEnd ? ` jusqu'au ${new Date(c.sanctionEnd).toLocaleDateString('fr-FR')}` : ''}`
+                  : c.email
+                    ? `Email : ${c.email}`
+                    : 'Notification Espace Joueur uniquement'
+              }
             >
-              {isSelected ? <Check size={11} /> : '+'}
+              {isSelected ? <Check size={11} /> : isSanctioned ? '!' : '+'}
               <span>{c.gamertag}</span>
               <span
                 style={{
@@ -225,7 +265,12 @@ const MatchCandidatePicker = ({
               >
                 {c.originGame}
               </span>
-              {c.email && <Mail size={10} color="#38bdf8" />}
+              {sanctionTag && (
+                <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '4px', background: 'rgba(230,0,0,0.28)', color: '#fecaca' }}>
+                  {sanctionTag}
+                </span>
+              )}
+              {c.email && !isSanctioned && <Mail size={10} color="#38bdf8" />}
             </button>
           );
         })}

@@ -33,8 +33,10 @@ const {
   syncConfirmedPlayersFromInvites,
   findUserInvitationIndex,
   dispatchMatchInvitations,
-  notifyInvitedPlayersOfMatchDecision
+  notifyInvitedPlayersOfMatchDecision,
+  findSanctionedInvitedPlayers
 } = require('../utils/matchInvitations');
+const { getUserSanctionState } = require('../utils/sanctionHelpers');
 
 // Tampon mémoire temps réel des segments WebM pour lecture fluide 60 FPS MSE des spectateurs
 const liveStreamBuffers = new Map();
@@ -118,6 +120,16 @@ const createMatch = async (req, res, next) => {
 
     const rawInvites = Array.isArray(payload.invitedPlayers) ? payload.invitedPlayers : [];
     const resolvedInvites = await resolveInvitedCandidates(rawInvites, []);
+
+    const blockedPlayers = await findSanctionedInvitedPlayers(resolvedInvites);
+    if (blockedPlayers.length > 0) {
+      const details = blockedPlayers.map((b) => `${b.gamertag} (${b.sanctionLabel})`).join(', ');
+      return res.status(400).json({
+        success: false,
+        blockedPlayers,
+        message: `Impossible d inviter des joueurs actuellement sanctionnes pour les tournois/matchs (meme amicaux) : ${details}.`
+      });
+    }
 
     if (resolvedInvites.length > 0) {
       payload.invitedPlayers = resolvedInvites;
@@ -332,6 +344,17 @@ const updateMatch = async (req, res, next) => {
       newlyAddedInvites = resolved.filter(
         (i) => !prevKeys.has(String(i.gamertag || '').trim().toLowerCase()) && i.status === 'pending'
       );
+      if (newlyAddedInvites.length > 0) {
+        const blocked = await findSanctionedInvitedPlayers(newlyAddedInvites);
+        if (blocked.length > 0) {
+          const details = blocked.map((b) => `${b.gamertag} (${b.sanctionLabel})`).join(', ');
+          return res.status(400).json({
+            success: false,
+            blockedPlayers: blocked,
+            message: `Impossible d ajouter des joueurs sanctionnes sur ce match : ${details}.`
+          });
+        }
+      }
       if (resolved.length > 0) {
         setFields.confirmedPlayers = resolved.filter((i) => i.status === 'accepted').map((i) => i.gamertag);
         if (!setFields.lineupStatus && existingMatch.lineupStatus === 'validated' && newlyAddedInvites.length > 0) {
@@ -541,6 +564,18 @@ const rsvpMatch = async (req, res, next) => {
       });
     }
 
+    if (isAccept && req.user?._id) {
+      const freshUser = await User.findById(req.user._id).select('warningCount matchBanUntil spaceSuspendedUntil isExpelled');
+      const sanction = getUserSanctionState(freshUser || req.user);
+      if (sanction.isExpelled || sanction.isSpaceSuspended || sanction.isMatchBanned) {
+        return res.status(403).json({
+          success: false,
+          sanction,
+          message: `Participation refusee : ${sanction.sanctionLabel}. Vous ne pouvez pas participer aux tournois ni aux matchs (meme amicaux) pendant votre sanction.`
+        });
+      }
+    }
+
     const inviteIdx = findUserInvitationIndex(match, req.user, playerGamertag);
     const hasInviteList = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0;
 
@@ -652,6 +687,18 @@ const updateMatchInvitations = async (req, res, next) => {
       const isNew = !prevTags.has(String(i.gamertag || '').trim().toLowerCase());
       return isNew || (renotifyPending && i.status === 'pending');
     });
+
+    if (toNotify.length > 0) {
+      const blocked = await findSanctionedInvitedPlayers(toNotify);
+      if (blocked.length > 0) {
+        const details = blocked.map((b) => `${b.gamertag} (${b.sanctionLabel})`).join(', ');
+        return res.status(400).json({
+          success: false,
+          blockedPlayers: blocked,
+          message: `Impossible d inviter ces joueurs sanctionnes : ${details}.`
+        });
+      }
+    }
 
     const inviteSummary = await dispatchMatchInvitations(match, toNotify);
     match.markModified('invitedPlayers');
