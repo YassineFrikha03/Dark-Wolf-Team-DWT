@@ -16,7 +16,9 @@ const {
   newsletterBroadcastTemplate,
   orderConfirmationTemplate,
   orderShippedTemplate,
-  adminNewOrderAlertTemplate
+  adminNewOrderAlertTemplate,
+  matchInvitationTemplate,
+  matchStatusUpdateTemplate
 } = require('../utils/emailTemplates');
 
 let transporter = null;
@@ -336,6 +338,34 @@ const sendOrderShippedEmail = async (order) => {
   });
 };
 
+// 16. Invitation officielle a un match (Espace Joueur + Email)
+const sendMatchInvitationEmail = async ({ to, gamertag, match, originGame }) => {
+  if (!to) return { success: false, skipped: true };
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
+  const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
+  const html = matchInvitationTemplate({ gamertag, match, originGame, playerSpaceUrl });
+  return await sendEmail({
+    to,
+    subject: `[DWT Match] Convocation : ${match?.game || ''} vs ${match?.opponent || ''} (${match?.tournamentName || 'DWT'})`,
+    html
+  });
+};
+
+// 17. Mise a jour officielle match (Validation ou Annulation)
+const sendMatchStatusUpdateEmail = async ({ to, gamertag, match, statusKind, reason }) => {
+  if (!to) return { success: false, skipped: true };
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5190';
+  const playerSpaceUrl = `${frontendUrl}/espace_joueur`;
+  const html = matchStatusUpdateTemplate({ gamertag, match, statusKind, reason, playerSpaceUrl });
+  return await sendEmail({
+    to,
+    subject: statusKind === 'cancelled'
+      ? `[DWT Match Annule] ${match?.game || ''} vs ${match?.opponent || ''}`
+      : `[DWT Match Valide] ${match?.game || ''} vs ${match?.opponent || ''}`,
+    html
+  });
+};
+
 module.exports = {
   sendEmail,
   sendRecruitmentInviteEmail,
@@ -354,5 +384,7 @@ module.exports = {
   sendNewsletterBroadcast,
   sendOrderConfirmationEmail,
   sendAdminNewOrderAlert,
-  sendOrderShippedEmail
+  sendOrderShippedEmail,
+  sendMatchInvitationEmail,
+  sendMatchStatusUpdateEmail
 };

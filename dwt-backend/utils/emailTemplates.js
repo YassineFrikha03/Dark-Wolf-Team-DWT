@@ -605,6 +605,85 @@ const adminNewOrderAlertTemplate = (order) => {
   return baseEmailWrapper('Nouvelle commande - Dark Wolf Store', content);
 };
 
+// 16. Convocation officielle a un match (Invitation joueur)
+const matchInvitationTemplate = ({ gamertag, match, originGame, playerSpaceUrl }) => {
+  const dateLabel = match?.matchDate
+    ? new Date(match.matchDate).toLocaleString('fr-FR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    : 'A confirmer';
+  const invitedListText = Array.isArray(match?.invitedPlayers) && match.invitedPlayers.length > 0
+    ? match.invitedPlayers.map((p) => p.gamertag).join(', ')
+    : 'Roster DWT';
+
+  const content = `
+    <h2>Convocation Officielle de Match — Dark Wolf Team</h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>Le staff de la Dark Wolf Team vous a selectionne et invite a participer a une rencontre officielle${originGame && match?.game && originGame.toLowerCase() !== match.game.toLowerCase() ? ` (appel inter-equipes depuis votre division <strong>${originGame}</strong>)` : ''}.</p>
+    <div class="info-box">
+      <p style="margin: 5px 0;"><strong>Tournoi / Competition :</strong> ${match?.tournamentName || 'Tournoi Officiel DWT'}</p>
+      <p style="margin: 5px 0;"><strong>Jeu :</strong> <span class="accent">${match?.game || 'Esport'}</span></p>
+      <p style="margin: 5px 0;"><strong>Adversaire :</strong> Dark Wolf Team vs <strong>${match?.opponent || 'Adversaire'}</strong></p>
+      <p style="margin: 5px 0;"><strong>Format :</strong> ${match?.format || 'BO3'}</p>
+      <p style="margin: 5px 0;"><strong>Date et Heure :</strong> ${dateLabel}</p>
+      <p style="margin: 5px 0;"><strong>Mode de diffusion :</strong> ${match?.broadcastMode === 'external' ? 'Stream externe' : 'Diffuseur Officiel DWT'}</p>
+      <p style="margin: 5px 0;"><strong>Joueurs convoques :</strong> ${invitedListText}</p>
+      ${match?.notes ? `<p style="margin: 5px 0;"><strong>Consignes staff :</strong> ${match.notes}</p>` : ''}
+    </div>
+    <p>Veuillez confirmer ou decliner votre participation depuis votre <strong>Espace Joueur</strong> afin que l'administration puisse valider la feuille de match :</p>
+    <div style="text-align: center; margin-top: 22px;">
+      <a href="${playerSpaceUrl}" class="cta-btn">Confirmer dans mon Espace Joueur</a>
+    </div>
+  `;
+  return baseEmailWrapper(`Convocation Match : ${match?.game || 'DWT'} vs ${match?.opponent || ''}`, content);
+};
+
+// 17. Mise a jour officielle d'un match (Validation ou Annulation)
+const matchStatusUpdateTemplate = ({ gamertag, match, statusKind, reason, playerSpaceUrl }) => {
+  const dateLabel = match?.matchDate
+    ? new Date(match.matchDate).toLocaleString('fr-FR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    : 'A confirmer';
+  const isCancelled = statusKind === 'cancelled';
+
+  const content = `
+    <h2 style="color: ${isCancelled ? '#ff4d4d' : '#4ade80'};">
+      ${isCancelled ? 'Match Officiellement Annule' : 'Match Valide — Feuille de Match Confirmee'}
+    </h2>
+    <p>Bonjour <strong>${gamertag}</strong>,</p>
+    <p>
+      ${isCancelled
+        ? 'Nous vous informons que la rencontre ci-dessous a ete annulee par le staff DWT faute d\'effectif complet disponible.'
+        : 'Tous les ajustements de roster sont termines : le staff a officiellement valide la tenue de ce match.'}
+    </p>
+    <div class="${isCancelled ? 'info-box' : 'info-box-blue'}">
+      <p style="margin: 5px 0;"><strong>Tournoi :</strong> ${match?.tournamentName || 'Tournoi Officiel DWT'}</p>
+      <p style="margin: 5px 0;"><strong>Rencontre :</strong> ${match?.game || ''} — DWT vs ${match?.opponent || ''}</p>
+      <p style="margin: 5px 0;"><strong>Date et Heure :</strong> ${dateLabel}</p>
+      <p style="margin: 5px 0;"><strong>Format :</strong> ${match?.format || 'BO3'}</p>
+      ${reason ? `<p style="margin: 5px 0;"><strong>Motif :</strong> ${reason}</p>` : ''}
+    </div>
+    <div style="text-align: center; margin-top: 22px;">
+      <a href="${playerSpaceUrl}" class="cta-btn">Voir mon Espace Joueur</a>
+    </div>
+  `;
+  return baseEmailWrapper(
+    isCancelled ? `Match Annule : DWT vs ${match?.opponent || ''}` : `Match Valide : DWT vs ${match?.opponent || ''}`,
+    content
+  );
+};
+
 module.exports = {
   recruitmentInviteTemplate,
   applicationSubmittedTemplate,
@@ -622,5 +701,7 @@ module.exports = {
   newsletterBroadcastTemplate,
   orderConfirmationTemplate,
   orderShippedTemplate,
-  adminNewOrderAlertTemplate
+  adminNewOrderAlertTemplate,
+  matchInvitationTemplate,
+  matchStatusUpdateTemplate
 };

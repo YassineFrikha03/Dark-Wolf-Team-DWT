@@ -9,6 +9,9 @@ const {
   updateMatch,
   deleteMatch,
   rsvpMatch,
+  updateMatchInvitations,
+  validateMatchLineup,
+  cancelMatch,
   generateMatchAnalysis,
   getMatchAnalysis,
   publishHighlight,
@@ -40,8 +43,13 @@ router.post('/:id/live-watch', protect, registerLiveMatchWatch);
 router.post('/:id/mvp-vote', protect, voteMatchMvp);
 router.post('/:id/mvp-vote/close', protect, authorize('admin', 'moderator'), closeMatchMvpVote);
 
-// RSVP pour les joueurs
+// RSVP pour les joueurs (acceptation / refus d'invitation)
 router.post('/:id/rsvp', protect, rsvpMatch);
+
+// Invitations, remplacement des joueurs, validation finale et annulation de match (Admin / Staff)
+router.put('/:id/invitations', protect, authorize('admin', 'moderator'), updateMatchInvitations);
+router.post('/:id/validate-lineup', protect, authorize('admin', 'moderator'), validateMatchLineup);
+router.post('/:id/cancel', protect, authorize('admin', 'moderator'), cancelMatch);
 
 // Analyse de match et publication des highlights
 router.post('/:id/analyze', protect, authorize('admin', 'moderator'), generateMatchAnalysis);

@@ -129,14 +129,27 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
         status,
         gamertag: user?.gamertag
       });
-      showToast(res.data?.message || 'Statut de présence mis à jour', 'success');
+      showToast(res.data?.message || 'Statut de présence mis à jour', status === 'confirmed' ? 'success' : 'info');
       setMatches((prev) =>
         prev.map((m) =>
           m._id === matchId
-            ? { ...m, confirmedPlayers: res.data.confirmedPlayers || [] }
+            ? (res.data?.match || {
+                ...m,
+                confirmedPlayers: res.data.confirmedPlayers || [],
+                invitedPlayers: res.data.invitedPlayers || m.invitedPlayers
+              })
             : m
         )
       );
+      API.get('/notifications')
+        .then((nRes) => {
+          if (nRes.data?.success) {
+            setNotifications(nRes.data.notifications || []);
+            setUnreadNotifCount(nRes.data.unreadCount || 0);
+          }
+        })
+        .catch(() => {});
+      refreshMissionsAndActivities();
     } catch (err) {
       showToast(err.response?.data?.message || 'Erreur lors de la mise à jour de présence', 'error');
     }
@@ -545,14 +558,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setUnreadNotifCount((prev) => Math.max(0, prev - 1));
 
       // Navigation contextuelle
-      if (notif.type === 'message' || notif.title?.includes('Message') || notif.title?.includes('Staff')) {
+      if (notif.type === 'match_invite' || notif.type === 'match_update') {
+        setActiveNav('Mes Matchs');
+      } else if (notif.type === 'message' || notif.title?.includes('Message') || notif.title?.includes('Staff')) {
         setActiveNav('Messagerie Staff');
       } else if (notif.type === 'order' || notif.title?.includes('Commande')) {
         setActiveNav('Ma Boutique');
       } else if (notif.type === 'mission' || notif.title?.includes('Quête') || notif.title?.includes('Mission')) {
         setActiveNav('Quêtes');
       } else if (notif.title?.includes('Match') || notif.title?.includes('Prono')) {
-        setActiveNav('Pronostics');
+        setActiveNav('Mes Matchs');
       }
       setShowNotifPopup(false);
     } catch (err) {
@@ -788,6 +803,27 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     (m) => m.status === 'finished' && didPlayerPlayMatch(m)
   );
 
+  const findMyInviteInMatch = (matchObj) => {
+    const invites = matchObj?.invitedPlayers;
+    if (!Array.isArray(invites) || invites.length === 0) return null;
+    const uid = user?._id ? String(user._id) : '';
+    const uEmail = (user?.email || '').trim().toLowerCase();
+    return invites.find((inv) => {
+      if (uid && inv.userId && String(inv.userId) === uid) return true;
+      const t = (inv.gamertag || '').trim().toLowerCase();
+      if (myGamertagLower && t === myGamertagLower) return true;
+      if (uEmail && (inv.email || '').trim().toLowerCase() === uEmail) return true;
+      return false;
+    }) || null;
+  };
+
+  const myInvitedMatches = matches.filter(
+    (m) => m.status !== 'finished' && m.status !== 'cancelled' && Boolean(findMyInviteInMatch(m))
+  );
+  const myPendingInvites = myInvitedMatches.filter(
+    (m) => findMyInviteInMatch(m)?.status === 'pending'
+  );
+
   const totalUnreadMessages = chatConversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 
   const sidebarLinks = [
@@ -919,6 +955,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
             >
               {item.icon}
               <span>{item.label}</span>
+              {item.label === 'Mes Matchs' && myPendingInvites.length > 0 && (
+                <span style={{ marginLeft: 'auto', background: '#22c55e', color: '#05070c', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '900' }}>
+                  {myPendingInvites.length}
+                </span>
+              )}
               {item.label === 'Quêtes' && missionsData && missionsData.completedCount < missionsData.totalMissions && (
                 <span style={{ marginLeft: 'auto', background: '#e60000', color: '#fff', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '800' }}>
                   {missionsData.totalMissions - missionsData.completedCount}
@@ -1017,7 +1058,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           title="Cliquer pour voir et marquer comme lu"
                         >
                           <div style={{ marginTop: '2px', flexShrink: 0 }}>
-                            {n.type === 'message' ? (
+                            {n.type === 'match_invite' || n.type === 'match_update' ? (
+                              <Calendar size={18} color="#22c55e" />
+                            ) : n.type === 'message' ? (
                               <MessageSquare size={18} color="#38bdf8" />
                             ) : n.type === 'order' ? (
                               <ShoppingBag size={18} color="#4ade80" />
@@ -1200,6 +1243,129 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               ========================================================================= */}
           {activeNav === 'Mon Profil' && (
             <>
+              {/* Convocations & Invitations de Matchs Envoyées par l'Admin */}
+              {myInvitedMatches.length > 0 && (
+                <div className="dash-card" style={{ borderColor: myPendingInvites.length > 0 ? 'rgba(34, 197, 94, 0.5)' : undefined }}>
+                  <div className="dash-card-header" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                    <span className="dash-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Calendar size={18} color="#22c55e" />
+                      Mes Convocations Officiels de Match ({myInvitedMatches.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-mark-read"
+                      style={{ padding: '5px 10px', fontSize: '11px' }}
+                      onClick={() => setActiveNav('Mes Matchs')}
+                    >
+                      Voir tous mes matchs →
+                    </button>
+                  </div>
+                  <div className="dash-list-col" style={{ marginTop: '10px' }}>
+                    {myInvitedMatches.map((m) => {
+                      const myInv = findMyInviteInMatch(m);
+                      const isAccepted = myInv?.status === 'accepted';
+                      const isDeclined = myInv?.status === 'declined';
+                      const acceptedList = (m.invitedPlayers || []).filter((i) => i.status === 'accepted');
+                      return (
+                        <div
+                          key={m._id}
+                          className="dash-list-item-row"
+                          style={{
+                            borderLeft: isAccepted ? '4px solid #22c55e' : isDeclined ? '4px solid #ef4444' : '4px solid #f59e0b',
+                            background: isAccepted ? 'rgba(34, 197, 94, 0.05)' : 'rgba(245, 158, 11, 0.04)',
+                            alignItems: 'flex-start'
+                          }}
+                        >
+                          <div className="dash-item-left" style={{ flex: 1 }}>
+                            <div className="dash-wolf-badge-tiny">
+                              <WolfLogo size={18} />
+                            </div>
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <strong style={{ color: '#fff', fontSize: '14px' }}>
+                                  {m.game} : Dark Wolf Team vs {m.opponent} ({m.format || 'BO3'})
+                                </strong>
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: '800',
+                                    padding: '2px 8px',
+                                    borderRadius: '10px',
+                                    background: isAccepted ? 'rgba(34, 197, 94, 0.2)' : isDeclined ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                    color: isAccepted ? '#4ade80' : isDeclined ? '#f87171' : '#fbbf24'
+                                  }}
+                                >
+                                  {isAccepted ? 'ACCEPTÉ PAR VOUS' : isDeclined ? 'REFUSÉ PAR VOUS' : 'ATTENTE DE VOTRE CONFIRMATION'}
+                                </span>
+                                {m.lineupStatus === 'validated' && (
+                                  <span style={{ fontSize: '10px', fontWeight: '800', padding: '2px 7px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' }}>
+                                    MATCH VALIDÉ PAR LE STAFF
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
+                                Tournoi : <strong style={{ color: '#cbd5e1' }}>{m.tournamentName || 'DWT Championship'}</strong> •{' '}
+                                Date : <strong style={{ color: '#fff' }}>{new Date(m.matchDate).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</strong> •{' '}
+                                Diffusion : {m.broadcastMode === 'external' ? 'Externe' : 'Diffuseur DWT'}
+                              </div>
+                              {m.notes && (
+                                <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
+                                  Consignes : {m.notes}
+                                </div>
+                              )}
+                              {acceptedList.length > 0 && (
+                                <div style={{ fontSize: '11px', color: '#4ade80', marginTop: '4px' }}>
+                                  Joueurs déjà acceptés : <strong>{acceptedList.map((i) => i.gamertag).join(', ')}</strong>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleRsvpMatch(m._id, 'confirmed')}
+                              style={{
+                                background: isAccepted ? '#16a34a' : 'rgba(34, 197, 94, 0.18)',
+                                border: '1px solid #22c55e',
+                                color: '#fff',
+                                padding: '7px 14px',
+                                borderRadius: '6px',
+                                fontSize: '12px',
+                                fontWeight: '800',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px'
+                              }}
+                            >
+                              <Check size={14} />
+                              <span>{isAccepted ? 'Accepté' : 'Accepter le Match'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRsvpMatch(m._id, 'declined')}
+                              style={{
+                                background: isDeclined ? '#dc2626' : 'rgba(239, 68, 68, 0.14)',
+                                border: '1px solid rgba(239, 68, 68, 0.55)',
+                                color: isDeclined ? '#fff' : '#f87171',
+                                padding: '7px 12px',
+                                borderRadius: '6px',
+                                fontSize: '12px',
+                                fontWeight: '800',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {isDeclined ? 'Refusé' : 'Refuser'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Prochain Match en Direct / Prioritaire */}
               <div className="dash-card">
                 <div className="dash-card-header">
@@ -2026,11 +2192,15 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
             );
 
             const filteredMatches = matches.filter((m) => {
+              const hasInvite = Boolean(findMyInviteInMatch(m));
+              if (playerMatchFilter === 'invited') {
+                return hasInvite;
+              }
               if (playerMatchFilter === 'my-finished') {
                 return m.status === 'finished' && didPlayerPlayMatch(m);
               }
               if (playerMatchFilter === 'my-game') {
-                return (m.game || '').toLowerCase() === myGame.toLowerCase();
+                return (m.game || '').toLowerCase() === myGame.toLowerCase() || hasInvite;
               }
               if (playerMatchFilter !== 'all') {
                 return (m.game || '').toLowerCase() === playerMatchFilter.toLowerCase();
@@ -2044,7 +2214,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   <div>
                     <span className="dash-card-title">Tournois & Matchs Officiels ({matches.length})</span>
                     <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
-                      Votre division officielle : <strong style={{ color: 'var(--red-primary)' }}>{myGame}</strong>. La participation est strictement réservée aux membres du roster correspondant.
+                      Division principale : <strong style={{ color: 'var(--red-primary)' }}>{myGame}</strong>. Vous pouvez également être convoqué par l'admin sur d'autres jeux.
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -2054,7 +2224,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   </div>
                 </div>
 
-                {/* Filtres par Jeu pour éviter toute erreur de participation */}
+                {/* Filtres par Jeu & Convocations */}
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '16px 0 20px', alignItems: 'center' }}>
                   <button
                     type="button"
@@ -2070,7 +2240,23 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                       cursor: 'pointer'
                     }}
                   >
-                    Mon Roster ({myGame}) [{matches.filter((m) => (m.game || '').toLowerCase() === myGame.toLowerCase()).length}]
+                    Mon Roster & Convocations [{matches.filter((m) => (m.game || '').toLowerCase() === myGame.toLowerCase() || Boolean(findMyInviteInMatch(m))).length}]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlayerMatchFilter('invited')}
+                    style={{
+                      background: playerMatchFilter === 'invited' ? '#16a34a' : '#0d1322',
+                      color: '#fff',
+                      border: playerMatchFilter === 'invited' ? '1px solid #22c55e' : '1px solid #1e293b',
+                      padding: '6px 14px',
+                      borderRadius: '20px',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Mes Invitations ({matches.filter((m) => Boolean(findMyInviteInMatch(m))).length})
                   </button>
                   <button
                     type="button"
@@ -2135,25 +2321,39 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   ) : (
                     filteredMatches.map((m) => {
                       const isMyGame = (m.game || '').toLowerCase() === myGame.toLowerCase();
+                      const myInvite = findMyInviteInMatch(m);
+                      const isInvited = Boolean(myInvite);
+                      const hasExplicitInviteList = Array.isArray(m.invitedPlayers) && m.invitedPlayers.length > 0;
+                      const canRespondRsvp = isInvited || (!hasExplicitInviteList && isMyGame);
                       const playedThisMatch = didPlayerPlayMatch(m);
                       const myStatInMatch = getMyStatInMatch(m);
-                      const isConfirmed = (m.confirmedPlayers || []).some(
-                        (g) => g?.trim().toLowerCase() === myGamertagLower
-                      );
+                      const isConfirmed = isInvited
+                        ? myInvite.status === 'accepted'
+                        : (m.confirmedPlayers || []).some((g) => g?.trim().toLowerCase() === myGamertagLower);
+                      const isDeclinedInvite = myInvite?.status === 'declined';
                       const isLive = m.status === 'live';
                       const isFinished = m.status === 'finished';
+                      const isCancelled = m.status === 'cancelled';
+                      const invitesList = Array.isArray(m.invitedPlayers) ? m.invitedPlayers : [];
 
                       return (
                         <div
                           className="dash-list-item-row"
                           key={m._id}
                           style={{
-                            borderLeft: playedThisMatch && isFinished ? '4px solid #38bdf8' : isMyGame ? '4px solid #22c55e' : '4px solid #334155',
-                            background: isMyGame ? 'rgba(34, 197, 94, 0.03)' : undefined
+                            borderLeft: isCancelled
+                              ? '4px solid #64748b'
+                              : playedThisMatch && isFinished
+                                ? '4px solid #38bdf8'
+                                : (isMyGame || isInvited)
+                                  ? '4px solid #22c55e'
+                                  : '4px solid #334155',
+                            background: isCancelled ? 'rgba(15, 23, 42, 0.5)' : (isMyGame || isInvited) ? 'rgba(34, 197, 94, 0.03)' : undefined,
+                            opacity: isCancelled ? 0.72 : 1
                           }}
                         >
                           <div className="dash-item-left" style={{ flex: 1 }}>
-                            <div className="dash-wolf-badge-tiny" style={{ background: isMyGame ? 'rgba(34,197,94,0.15)' : undefined }}>
+                            <div className="dash-wolf-badge-tiny" style={{ background: (isMyGame || isInvited) ? 'rgba(34,197,94,0.15)' : undefined }}>
                               <WolfLogo size={18} />
                             </div>
                             <div>
@@ -2167,13 +2367,30 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                     fontWeight: '800',
                                     padding: '2px 8px',
                                     borderRadius: '4px',
-                                    background: isMyGame ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.15)',
-                                    color: isMyGame ? '#4ade80' : '#94a3b8',
-                                    border: isMyGame ? '1px solid #22c55e' : '1px solid #475569'
+                                    background: isCancelled
+                                      ? 'rgba(100, 116, 139, 0.2)'
+                                      : (isMyGame || isInvited)
+                                        ? 'rgba(34, 197, 94, 0.15)'
+                                        : 'rgba(148, 163, 184, 0.15)',
+                                    color: isCancelled ? '#94a3b8' : (isMyGame || isInvited) ? '#4ade80' : '#94a3b8',
+                                    border: isCancelled ? '1px solid #475569' : (isMyGame || isInvited) ? '1px solid #22c55e' : '1px solid #475569'
                                   }}
                                 >
-                                  {playedThisMatch ? 'MATCH JOUÉ [TITULAIRE]' : isMyGame ? 'ÉLIGIBLE [ROSTER DWT]' : `SPECTATEUR (${m.game.toUpperCase()})`}
+                                  {isCancelled
+                                    ? 'ANNULÉ'
+                                    : playedThisMatch && isFinished
+                                      ? 'MATCH JOUÉ [TITULAIRE]'
+                                      : isInvited
+                                        ? (isMyGame ? 'CONVOQUÉ [ROSTER DWT]' : `CONVOQUÉ INTER-JEUX (${m.game.toUpperCase()})`)
+                                        : isMyGame
+                                          ? 'ÉLIGIBLE [ROSTER DWT]'
+                                          : `SPECTATEUR (${m.game.toUpperCase()})`}
                                 </span>
+                                {!isFinished && !isCancelled && m.lineupStatus === 'validated' && (
+                                  <span style={{ fontSize: '10px', fontWeight: '800', padding: '2px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' }}>
+                                    FEUILLE VALIDÉE
+                                  </span>
+                                )}
                                 <span style={{ fontSize: '11px', color: '#94a3b8' }}>Format : {m.format || 'BO3'}</span>
                               </div>
 
@@ -2181,7 +2398,40 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 Tournoi : <strong style={{ color: '#cbd5e1' }}>{m.tournamentName || 'DWT Championship'}</strong> • Date : {new Date(m.matchDate).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                                 {isFinished && getGameScoringConfig(m.game).hasScore && ` • Score Final : ${m.scoreDWT ?? 0} - ${m.scoreOpponent ?? 0}`}
                                 {isFinished && !getGameScoringConfig(m.game).hasScore && ' • Partie terminée (Sans Score)'}
+                                {isCancelled && m.cancellationReason && ` • Motif : ${m.cancellationReason}`}
                               </div>
+
+                              {m.notes && (
+                                <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
+                                  Consignes staff : {m.notes}
+                                </div>
+                              )}
+
+                              {invitesList.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px', alignItems: 'center' }}>
+                                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>Effectif convoqué :</span>
+                                  {invitesList.map((inv) => {
+                                    const invAcc = inv.status === 'accepted';
+                                    const invDec = inv.status === 'declined';
+                                    return (
+                                      <span
+                                        key={inv.gamertag}
+                                        style={{
+                                          fontSize: '10px',
+                                          fontWeight: '800',
+                                          padding: '2px 7px',
+                                          borderRadius: '10px',
+                                          background: invAcc ? 'rgba(34, 197, 94, 0.2)' : invDec ? 'rgba(239, 68, 68, 0.16)' : 'rgba(245, 158, 11, 0.14)',
+                                          border: invAcc ? '1px solid #22c55e' : invDec ? '1px solid #ef4444' : '1px solid #f59e0b',
+                                          color: invAcc ? '#4ade80' : invDec ? '#f87171' : '#fbbf24'
+                                        }}
+                                      >
+                                        {inv.gamertag} ({invAcc ? 'Accepté' : invDec ? 'Refusé' : 'Attente'})
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
 
                               {isFinished && myStatInMatch && (() => {
                                 const gMeta = getGameStatLabels(m.game);
@@ -2196,11 +2446,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 );
                               })()}
 
-                              {isMyGame && !isFinished && (
-                                <div style={{ fontSize: '11px', color: '#4ade80', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {canRespondRsvp && !isFinished && !isCancelled && (
+                                <div style={{ fontSize: '11px', color: isConfirmed ? '#4ade80' : isDeclinedInvite ? '#f87171' : '#fbbf24', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                   <CheckCircle2 size={13} />
                                   <span>
-                                    Statut participation : <strong>{isConfirmed ? 'Présence confirmée par vous' : 'En attente de votre confirmation'}</strong> ({m.confirmedPlayers?.length || 0} titulaire(s) confirmé(s))
+                                    Votre statut : <strong>{isConfirmed ? 'Accepté pour jouer ce match' : isDeclinedInvite ? 'Décliné' : 'En attente de votre confirmation'}</strong> ({m.confirmedPlayers?.length || 0} accepté(s))
                                   </span>
                                 </div>
                               )}
@@ -2208,28 +2458,50 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           </div>
 
                           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            {/* Contrôle de participation stricte par jeu */}
-                            {isMyGame && !isFinished ? (
-                              <button
-                                type="button"
-                                onClick={() => handleRsvpMatch(m._id, isConfirmed ? 'declined' : 'confirmed')}
-                                style={{
-                                  background: isConfirmed ? '#16a34a' : 'rgba(56, 189, 248, 0.15)',
-                                  border: isConfirmed ? '1px solid #22c55e' : '1px solid #38bdf8',
-                                  color: '#ffffff',
-                                  padding: '6px 14px',
-                                  borderRadius: '6px',
-                                  fontSize: '12px',
-                                  fontWeight: '800',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px'
-                                }}
-                              >
-                                <Check size={14} />
-                                <span>{isConfirmed ? 'Présence Confirmée' : 'Confirmer ma Présence'}</span>
-                              </button>
+                            {/* Confirmation Accepter / Refuser pour joueurs convoqués (ou roster ouvert) */}
+                            {isCancelled ? (
+                              <span style={{ fontSize: '11px', color: '#94a3b8', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: '1px solid #334155', fontWeight: '700' }}>
+                                Match Annulé
+                              </span>
+                            ) : canRespondRsvp && !isFinished ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRsvpMatch(m._id, 'confirmed')}
+                                  style={{
+                                    background: isConfirmed ? '#16a34a' : 'rgba(34, 197, 94, 0.16)',
+                                    border: '1px solid #22c55e',
+                                    color: '#ffffff',
+                                    padding: '6px 13px',
+                                    borderRadius: '6px',
+                                    fontSize: '12px',
+                                    fontWeight: '800',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px'
+                                  }}
+                                >
+                                  <Check size={14} />
+                                  <span>{isConfirmed ? 'Accepté' : 'Accepter'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRsvpMatch(m._id, 'declined')}
+                                  style={{
+                                    background: isDeclinedInvite ? '#dc2626' : 'rgba(239, 68, 68, 0.14)',
+                                    border: '1px solid rgba(239, 68, 68, 0.55)',
+                                    color: isDeclinedInvite ? '#fff' : '#f87171',
+                                    padding: '6px 11px',
+                                    borderRadius: '6px',
+                                    fontSize: '12px',
+                                    fontWeight: '800',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  {isDeclinedInvite ? 'Refusé' : 'Refuser'}
+                                </button>
+                              </>
                             ) : isFinished ? (
                               <span style={{ fontSize: '11px', color: playedThisMatch ? '#4ade80' : '#94a3b8', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: playedThisMatch ? '1px solid rgba(34,197,94,0.4)' : '1px solid #1e293b', fontWeight: '700' }}>
                                 {playedThisMatch ? 'Match Joué • Stats Prêtes' : 'Match Terminé'}
@@ -2240,13 +2512,15 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               </span>
                             )}
 
-                            <button
-                              className="btn-rejoindre"
-                              style={{ padding: '6px 14px', fontSize: '12px' }}
-                              onClick={() => handleJoinMatch(m)}
-                            >
-                              {isLive ? 'Regarder LIVE' : isFinished ? 'Revoir le Match Complet & Stats' : 'Détails Match'}
-                            </button>
+                            {!isCancelled && (
+                              <button
+                                className="btn-rejoindre"
+                                style={{ padding: '6px 14px', fontSize: '12px' }}
+                                onClick={() => handleJoinMatch(m)}
+                              >
+                                {isLive ? 'Regarder LIVE' : isFinished ? 'Revoir le Match Complet & Stats' : 'Détails Match'}
+                              </button>
+                            )}
 
                             {m.status === 'upcoming' && (
                               <button

@@ -59,7 +59,10 @@ import {
   MicOff,
   Paperclip,
   Radio,
-  Monitor
+  Monitor,
+  ShieldCheck,
+  Ban,
+  XCircle
 } from 'lucide-react';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberConfirmModal } from '../components/CyberConfirmModal';
@@ -68,6 +71,8 @@ import CustomGearAdminSection from '../components/CustomGearAdminSection';
 import SponsorsAdminSection from '../components/SponsorsAdminSection';
 import CustomizerModal from '../customizer/CustomizerModal';
 import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSection';
+import MatchCandidatePicker from '../components/MatchCandidatePicker';
+import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
@@ -416,6 +421,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   });
 
   const [showMatchModal, setShowMatchModal] = useState(false);
+  const [showInvitesModalMatch, setShowInvitesModalMatch] = useState(null);
   const [editingMatch, setEditingMatch] = useState(null);
   const [customPlayerTag, setCustomPlayerTag] = useState('');
   const [matchFormData, setMatchFormData] = useState({
@@ -429,7 +435,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     streamUrl: '',
     scoreDWT: 0,
     scoreOpponent: 0,
-    confirmedPlayers: []
+    confirmedPlayers: [],
+    invitedPlayers: [],
+    notes: ''
   });
 
   // Modals Jeux & Affiches
@@ -878,7 +886,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       );
       setUnreadNotifCount(prev => Math.max(0, prev - 1));
 
-      if (notif.metadata?.applicationId || notif.title?.includes('Candidature')) {
+      if (notif.type === 'match_update' || notif.metadata?.matchId) {
+        setActiveNav('Tournois & Matchs');
+      } else if (notif.metadata?.applicationId || notif.title?.includes('Candidature')) {
         setActiveNav('Recrutement & Tests');
       } else if (notif.metadata?.contactId || notif.title?.includes('Contact')) {
         setActiveNav('Messagerie & Contact');
@@ -1708,7 +1718,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       streamUrl: '',
       scoreDWT: 0,
       scoreOpponent: 0,
-      confirmedPlayers: []
+      confirmedPlayers: [],
+      invitedPlayers: [],
+      notes: ''
     });
     setShowMatchModal(true);
   };
@@ -1719,6 +1731,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     const inferredMode =
       match.broadcastMode ||
       ((match.streamUrl || '').includes('/uploads/') || !match.streamUrl ? 'native' : 'external');
+    const existingInvites = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0
+      ? match.invitedPlayers.map((i) => ({ ...i }))
+      : (Array.isArray(match.confirmedPlayers) ? match.confirmedPlayers.map((tag) => ({ gamertag: tag, status: 'accepted' })) : []);
     setMatchFormData({
       tournamentName: match.tournamentName || 'Tournoi Officiel DWT',
       game: match.game || 'Valorant',
@@ -1730,7 +1745,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       streamUrl: inferredMode === 'native' ? (match.streamUrl || '') : (match.streamUrl || 'https://www.twitch.tv/darkw0lfteam'),
       scoreDWT: match.scoreDWT ?? 0,
       scoreOpponent: match.scoreOpponent ?? 0,
-      confirmedPlayers: Array.isArray(match.confirmedPlayers) ? [...match.confirmedPlayers] : []
+      confirmedPlayers: Array.isArray(match.confirmedPlayers) ? [...match.confirmedPlayers] : [],
+      invitedPlayers: existingInvites,
+      notes: match.notes || ''
     });
     setShowMatchModal(true);
   };
@@ -1739,6 +1756,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     e.preventDefault();
     try {
       const formScoring = getGameScoringConfig(matchFormData.game);
+      const invitesList = Array.isArray(matchFormData.invitedPlayers) ? matchFormData.invitedPlayers : [];
       const payload = {
         ...matchFormData,
         streamUrl:
@@ -1747,26 +1765,30 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
             : matchFormData.streamUrl,
         scoreDWT: formScoring.hasScore ? Number(matchFormData.scoreDWT || 0) : 0,
         scoreOpponent: formScoring.hasScore ? Number(matchFormData.scoreOpponent || 0) : 0,
-        confirmedPlayers: Array.isArray(matchFormData.confirmedPlayers) ? matchFormData.confirmedPlayers : []
+        invitedPlayers: invitesList,
+        confirmedPlayers: invitesList.length > 0
+          ? invitesList.filter((i) => i.status === 'accepted').map((i) => i.gamertag)
+          : (Array.isArray(matchFormData.confirmedPlayers) ? matchFormData.confirmedPlayers : []),
+        notes: matchFormData.notes || ''
       };
 
       let savedMatch = null;
       if (editingMatch) {
         const res = await API.put(`/matches/${editingMatch._id}`, payload);
         savedMatch = res.data?.match;
-        showToast('Match et configuration de diffusion mis à jour avec succès', 'success');
+        showToast(res.data?.message || 'Match et invitations mis à jour avec succès', 'success', 5000);
       } else {
         const res = await API.post('/matches', payload);
         savedMatch = res.data?.match;
-        showToast('Match programmé avec succès', 'success');
+        showToast(res.data?.message || 'Match programmé et invitations envoyées', 'success', 5000);
       }
       setShowMatchModal(false);
       setEditingMatch(null);
       await refreshMatchesOnly();
       window.dispatchEvent(new Event('dwt_matches_updated'));
 
-      // Si l'admin choisit son propre diffuseur et lance en direct, ouvrir immédiatement le Studio Direct
-      if (payload.broadcastMode === 'native' && payload.status === 'live' && savedMatch) {
+      // Si l'admin choisit son propre diffuseur et lance en direct (et feuille validée), ouvrir le Studio Direct
+      if (payload.broadcastMode === 'native' && payload.status === 'live' && savedMatch && savedMatch.lineupStatus !== 'awaiting_confirmations') {
         broadcast?.openStudio(savedMatch);
       }
     } catch (err) {
@@ -1788,9 +1810,71 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     }
   };
 
+  const handleValidateMatchLineup = async (match) => {
+    try {
+      const res = await API.post(`/matches/${match._id}/validate-lineup`);
+      if (res.data?.success) {
+        setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));
+        showToast(res.data.message || 'Match validé ! Prêt à être effectué.', 'success', 5000);
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Impossible de valider : attendez au moins une confirmation ou remplacez les joueurs.', 'error', 5000);
+      setShowInvitesModalMatch(match);
+    }
+  };
+
+  const handleCancelMatch = (match) => {
+    openConfirm({
+      title: 'Annuler ce Match ?',
+      message: `Annuler la rencontre ${match.game} vs ${match.opponent} ?`,
+      subtext: 'Si aucun remplaçant n est disponible, tous les joueurs invités seront informés de l annulation par notification et email.',
+      confirmText: 'Confirmer l Annulation',
+      type: 'danger',
+      onConfirm: async () => {
+        try {
+          const res = await API.post(`/matches/${match._id}/cancel`, {
+            reason: 'Effectif insuffisant / joueurs indisponibles'
+          });
+          if (res.data?.success) {
+            setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));
+            showToast(res.data.message || 'Match annulé et joueurs notifiés.', 'info', 5000);
+          }
+        } catch (err) {
+          showToast(err.response?.data?.message || 'Erreur lors de l annulation du match', 'error');
+        }
+      }
+    });
+  };
+
+  const handleLaunchLiveSafely = (match) => {
+    if (match.status === 'cancelled') {
+      showToast('Ce match est annulé et ne peut pas être lancé.', 'error');
+      return;
+    }
+    const hasInvites = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0;
+    if (hasInvites && match.lineupStatus !== 'validated') {
+      showToast('Attendez la confirmation des joueurs invités puis cliquez sur "Valider Match" (ou remplacez les refus) avant de lancer.', 'error', 5000);
+      setShowInvitesModalMatch(match);
+      return;
+    }
+    broadcast?.openStudio(match);
+  };
+
   const handleToggleMatchLive = async (match) => {
     try {
       const newStatus = match.status === 'live' ? 'finished' : 'live';
+      if (newStatus === 'live') {
+        if (match.status === 'cancelled') {
+          showToast('Impossible de lancer un match annulé.', 'error');
+          return;
+        }
+        const hasInvites = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0;
+        if (hasInvites && match.lineupStatus !== 'validated') {
+          showToast('Validez d abord la feuille de match une fois les joueurs confirmés !', 'error', 5000);
+          setShowInvitesModalMatch(match);
+          return;
+        }
+      }
       if (newStatus === 'finished' && broadcast?.isBroadcasting && broadcast?.activeMatch?._id === match._id) {
         await broadcast.stopBroadcastAndSave();
         await refreshMatchesOnly();
@@ -1800,7 +1884,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       if (res.data?.success) {
         setMatches(prev => prev.map(m => m._id === match._id ? res.data.match : m));
         showToast(newStatus === 'live' 
-          ? 'Match passé en DIRECT ! La diffusion est ouverte aux spectateurs sur le site. ' 
+          ? 'Match passé en DIRECT ! La diffusion est ouverte aux spectateurs sur le site.' 
           : 'Match marqué comme Terminé.', 'success');
       }
     } catch (err) {
@@ -6030,14 +6114,20 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                   filteredMatches.map((m) => {
                   const isLive = m.status === 'live';
                   const isFinished = m.status === 'finished';
+                  const isCancelled = m.status === 'cancelled';
+                  const invites = Array.isArray(m.invitedPlayers) ? m.invitedPlayers : [];
+                  const acceptedInvites = invites.filter((i) => i.status === 'accepted');
+                  const declinedInvites = invites.filter((i) => i.status === 'declined');
+                  const isValidated = m.lineupStatus === 'validated' || invites.length === 0;
 
                   return (
                     <div 
                       className="dash-list-item-row" 
                       key={m._id}
                       style={{
-                        borderColor: isLive ? 'rgba(230,0,0,0.4)' : undefined,
-                        background: isLive ? 'rgba(230,0,0,0.03)' : undefined
+                        borderColor: isLive ? 'rgba(230,0,0,0.4)' : isCancelled ? 'rgba(100,116,139,0.35)' : undefined,
+                        background: isLive ? 'rgba(230,0,0,0.03)' : isCancelled ? 'rgba(15,23,42,0.5)' : undefined,
+                        opacity: isCancelled ? 0.72 : 1
                       }}
                     >
                       <div className="dash-item-left" style={{ flex: 1 }}>
@@ -6054,11 +6144,11 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                               fontWeight: '800',
                               padding: '2px 8px',
                               borderRadius: '10px',
-                              background: isLive ? 'rgba(230,0,0,0.2)' : isFinished ? 'rgba(34,197,94,0.15)' : 'rgba(56,189,248,0.15)',
-                              border: isLive ? '1px solid #e60000' : isFinished ? '1px solid #22c55e' : '1px solid #38bdf8',
-                              color: isLive ? '#ff4d4d' : isFinished ? '#22c55e' : '#38bdf8'
+                              background: isLive ? 'rgba(230,0,0,0.2)' : isFinished ? 'rgba(34,197,94,0.15)' : isCancelled ? 'rgba(100,116,139,0.2)' : isValidated ? 'rgba(34,197,94,0.15)' : 'rgba(245,158,11,0.16)',
+                              border: isLive ? '1px solid #e60000' : isFinished ? '1px solid #22c55e' : isCancelled ? '1px solid #64748b' : isValidated ? '1px solid #22c55e' : '1px solid #f59e0b',
+                              color: isLive ? '#ff4d4d' : isFinished ? '#22c55e' : isCancelled ? '#94a3b8' : isValidated ? '#4ade80' : '#fbbf24'
                             }}>
-                              {isLive ? '● EN DIRECT (LIVE)' : isFinished ? 'TERMINÉ' : 'À VENIR'}
+                              {isLive ? '● EN DIRECT (LIVE)' : isFinished ? 'TERMINÉ' : isCancelled ? 'ANNULÉ' : isValidated ? 'VALIDÉ (PRÊT)' : 'ATTENTE CONFIRMATION'}
                             </span>
                             <span style={{ fontSize: '12px', color: '#94a3b8' }}>
                               Format : {m.format || 'BO3'}
@@ -6075,7 +6165,40 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                             </div>
                           )}
 
-                          {Array.isArray(m.confirmedPlayers) && m.confirmedPlayers.length > 0 && (
+                          {invites.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px', alignItems: 'center' }}>
+                              <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700' }}>
+                                Convoqués ({acceptedInvites.length}/{invites.length} acceptés) :
+                              </span>
+                              {invites.map((inv) => {
+                                const isAcc = inv.status === 'accepted';
+                                const isDec = inv.status === 'declined';
+                                return (
+                                  <span
+                                    key={inv.gamertag}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '2px 8px',
+                                      borderRadius: '12px',
+                                      fontSize: '11px',
+                                      fontWeight: '800',
+                                      background: isAcc ? 'rgba(34, 197, 94, 0.22)' : isDec ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.16)',
+                                      border: isAcc ? '1px solid #22c55e' : isDec ? '1px solid #ef4444' : '1px solid #f59e0b',
+                                      color: isAcc ? '#4ade80' : isDec ? '#f87171' : '#fbbf24'
+                                    }}
+                                  >
+                                    {isAcc ? <Check size={11} /> : isDec ? <XCircle size={11} /> : <Clock size={11} />}
+                                    <span>{inv.gamertag}</span>
+                                    {inv.originGame && inv.originGame.toLowerCase() !== (m.game || '').toLowerCase() && (
+                                      <span style={{ fontSize: '9px', opacity: 0.85 }}>[{inv.originGame}]</span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : Array.isArray(m.confirmedPlayers) && m.confirmedPlayers.length > 0 && (
                             <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
                               Joueurs : <strong style={{ color: '#4ade80' }}>{m.confirmedPlayers.join(', ')}</strong>
                             </div>
@@ -6143,50 +6266,126 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
                       {/* Action buttons */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => broadcast?.openStudio(m)}
-                          style={{
-                            padding: '6px 10px',
-                            borderRadius: '6px',
-                            fontSize: '11px',
-                            fontWeight: '800',
-                            cursor: 'pointer',
-                            background: 'rgba(230,0,0,0.18)',
-                            border: '1px solid #e60000',
-                            color: '#ff4d4d',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px'
-                          }}
-                          title="Diffuser directement avec le propre studio DWT (capture écran + auto highlights)"
-                        >
-                          <Radio size={12} />
-                          <span>Mon Diffuseur Live</span>
-                        </button>
+                        {!isFinished && !isCancelled && (
+                          <button
+                            type="button"
+                            onClick={() => setShowInvitesModalMatch(m)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: '800',
+                              cursor: 'pointer',
+                              background: declinedInvites.length > 0 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(245, 158, 11, 0.14)',
+                              border: declinedInvites.length > 0 ? '1px solid #ef4444' : '1px solid #f59e0b',
+                              color: declinedInvites.length > 0 ? '#f87171' : '#fbbf24',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                            title="Gérer les invitations, voir les joueurs acceptés/refusés et inviter des remplaçants"
+                          >
+                            <Users size={12} />
+                            <span>Confirmations ({acceptedInvites.length}/{invites.length})</span>
+                          </button>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (m.broadcastMode === 'native' && !isLive) {
-                              broadcast?.openStudio(m);
-                            } else {
-                              handleToggleMatchLive(m);
-                            }
-                          }}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '6px',
-                            fontSize: '11px',
-                            fontWeight: '800',
-                            cursor: 'pointer',
-                            background: isLive ? 'rgba(34,197,94,0.15)' : 'rgba(56,189,248,0.12)',
-                            border: isLive ? '1px solid #22c55e' : '1px solid #38bdf8',
-                            color: isLive ? '#22c55e' : '#38bdf8'
-                          }}
-                        >
-                          {isLive ? 'Terminer Live' : 'Passer Live'}
-                        </button>
+                        {!isFinished && !isCancelled && !isLive && m.lineupStatus !== 'validated' && (
+                          <button
+                            type="button"
+                            onClick={() => handleValidateMatchLineup(m)}
+                            style={{
+                              padding: '6px 11px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: '800',
+                              cursor: 'pointer',
+                              background: 'rgba(34, 197, 94, 0.18)',
+                              border: '1px solid #22c55e',
+                              color: '#4ade80',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                            title="Valider la feuille de match avec les joueurs acceptés pour effectuer la rencontre"
+                          >
+                            <ShieldCheck size={13} />
+                            <span>Valider Match</span>
+                          </button>
+                        )}
+
+                        {!isFinished && !isCancelled && !isLive && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelMatch(m)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: '800',
+                              cursor: 'pointer',
+                              background: 'rgba(100, 116, 139, 0.16)',
+                              border: '1px solid #475569',
+                              color: '#cbd5e1',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                            title="Annuler le match si aucun remplaçant n est disponible"
+                          >
+                            <Ban size={12} />
+                            <span>Annuler</span>
+                          </button>
+                        )}
+
+                        {!isCancelled && (
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchLiveSafely(m)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: '800',
+                              cursor: 'pointer',
+                              background: 'rgba(230,0,0,0.18)',
+                              border: '1px solid #e60000',
+                              color: '#ff4d4d',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                            title="Diffuser directement avec le propre studio DWT (capture écran + auto highlights)"
+                          >
+                            <Radio size={12} />
+                            <span>Mon Diffuseur Live</span>
+                          </button>
+                        )}
+
+                        {!isCancelled && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (m.broadcastMode === 'native' && !isLive) {
+                                handleLaunchLiveSafely(m);
+                              } else {
+                                handleToggleMatchLive(m);
+                              }
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: '800',
+                              cursor: 'pointer',
+                              background: isLive ? 'rgba(34,197,94,0.15)' : 'rgba(56,189,248,0.12)',
+                              border: isLive ? '1px solid #22c55e' : '1px solid #38bdf8',
+                              color: isLive ? '#22c55e' : '#38bdf8'
+                            }}
+                          >
+                            {isLive ? 'Terminer Live' : 'Passer Live'}
+                          </button>
+                        )}
 
                         <button 
                           className="btn-dash-approve"
@@ -8702,9 +8901,10 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                     value={matchFormData.status}
                     onChange={(e) => setMatchFormData({ ...matchFormData, status: e.target.value })}
                   >
-                    <option value="upcoming">À venir (Upcoming)</option>
-                    <option value="live">EN DIRECT (Live Now )</option>
+                    <option value="upcoming">À venir / En attente de confirmation</option>
+                    <option value="live">EN DIRECT (Live Now)</option>
                     <option value="finished">Terminé (Finished)</option>
+                    <option value="cancelled">Annulé (Cancelled)</option>
                   </select>
                 </div>
 
@@ -8856,114 +9056,81 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                 </div>
               )}
 
-              {/* Sélection exacte des joueurs dans la partie */}
+              {/* Sélection multi-jeux / multi-joueurs des joueurs invités au match */}
               <div className="dash-form-group">
-                <label className="dash-form-label">Joueurs alignés dans la partie ({(matchFormData.confirmedPlayers || []).length})</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
-                  {(() => {
-                    const gameLower = (matchFormData.game || '').trim().toLowerCase();
-                    const gameMatches = playersList.filter((p) => (p.game || '').trim().toLowerCase() === gameLower || (gameLower.includes('fc') && /fc|fifa/i.test(p.game || '')));
-                    const candidatePool = gameMatches.length > 0 ? gameMatches : playersList;
-                    return candidatePool.map((p) => {
-                      const tag = p.gamertag || p.pseudo || p.name;
-                      if (!tag) return null;
-                      const selected = (matchFormData.confirmedPlayers || []).includes(tag);
+                <label className="dash-form-label">
+                  Joueurs Invités au Match ({(matchFormData.invitedPlayers || []).length}) — Emails & Notifications envoyés automatiquement
+                </label>
+
+                <MatchCandidatePicker
+                  matchGame={matchFormData.game}
+                  playersList={playersList}
+                  usersList={allUsersList}
+                  selectedInvites={matchFormData.invitedPlayers || []}
+                  onChangeInvites={(nextList) =>
+                    setMatchFormData((prev) => ({
+                      ...prev,
+                      invitedPlayers: nextList,
+                      confirmedPlayers: nextList.filter((i) => i.status === 'accepted').map((i) => i.gamertag)
+                    }))
+                  }
+                />
+
+                {(matchFormData.invitedPlayers || []).length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+                    {matchFormData.invitedPlayers.map((inv) => {
+                      const isAcc = inv.status === 'accepted';
+                      const isDec = inv.status === 'declined';
                       return (
-                        <button
-                          key={p._id || tag}
-                          type="button"
-                          onClick={() => {
-                            setMatchFormData((prev) => {
-                              const cur = Array.isArray(prev.confirmedPlayers) ? prev.confirmedPlayers : [];
-                              const next = cur.includes(tag) ? cur.filter((n) => n !== tag) : [...cur, tag];
-                              return { ...prev, confirmedPlayers: next };
-                            });
-                          }}
+                        <span
+                          key={inv.gamertag}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '4px',
-                            padding: '5px 10px',
+                            gap: '6px',
+                            padding: '4px 9px',
                             borderRadius: '6px',
+                            background: isAcc ? 'rgba(34, 197, 94, 0.2)' : isDec ? 'rgba(239, 68, 68, 0.18)' : 'rgba(245, 158, 11, 0.14)',
+                            border: isAcc ? '1px solid #22c55e' : isDec ? '1px solid #ef4444' : '1px solid #f59e0b',
+                            color: isAcc ? '#4ade80' : isDec ? '#f87171' : '#fbbf24',
                             fontSize: '11px',
-                            fontWeight: '700',
-                            cursor: 'pointer',
-                            background: selected ? 'rgba(34,197,94,0.2)' : '#0d121f',
-                            border: selected ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)',
-                            color: selected ? '#4ade80' : '#cbd5e1'
+                            fontWeight: '700'
                           }}
                         >
-                          {selected ? <Check size={11} /> : '+'}
-                          <span>{tag} ({p.game})</span>
-                        </button>
+                          <span>{inv.gamertag}</span>
+                          {inv.originGame && <span style={{ opacity: 0.8 }}>({inv.originGame})</span>}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMatchFormData((prev) => {
+                                const nextList = (prev.invitedPlayers || []).filter((i) => i.gamertag !== inv.gamertag);
+                                return {
+                                  ...prev,
+                                  invitedPlayers: nextList,
+                                  confirmedPlayers: nextList.filter((i) => i.status === 'accepted').map((i) => i.gamertag)
+                                };
+                              })
+                            }
+                            style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, fontWeight: '900' }}
+                          >
+                            ×
+                          </button>
+                        </span>
                       );
-                    });
-                  })()}
-                </div>
-
-                {/* Joueurs ajoutés manuellement ou déjà présents dans le match */}
-                {(matchFormData.confirmedPlayers || []).length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
-                    {matchFormData.confirmedPlayers.map((tag) => (
-                      <span
-                        key={tag}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '3px 8px',
-                          borderRadius: '4px',
-                          background: 'rgba(230,0,0,0.18)',
-                          border: '1px solid rgba(230,0,0,0.45)',
-                          color: '#fff',
-                          fontSize: '11px',
-                          fontWeight: '700'
-                        }}
-                      >
-                        {tag}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMatchFormData((prev) => ({
-                              ...prev,
-                              confirmedPlayers: (prev.confirmedPlayers || []).filter((n) => n !== tag)
-                            }))
-                          }
-                          style={{ background: 'none', border: 'none', color: '#ff4d4d', cursor: 'pointer', padding: 0, fontWeight: '900' }}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
+                    })}
                   </div>
                 )}
+              </div>
 
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    type="text"
-                    className="dash-form-input"
-                    value={customPlayerTag}
-                    onChange={(e) => setCustomPlayerTag(e.target.value)}
-                    placeholder="Ajouter un pseudo de joueur pour ce match..."
-                    style={{ flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    className="btn-dash-approve"
-                    onClick={() => {
-                      const clean = customPlayerTag.trim();
-                      if (!clean) return;
-                      setMatchFormData((prev) => {
-                        const cur = Array.isArray(prev.confirmedPlayers) ? prev.confirmedPlayers : [];
-                        if (cur.includes(clean)) return prev;
-                        return { ...prev, confirmedPlayers: [...cur, clean] };
-                      });
-                      setCustomPlayerTag('');
-                    }}
-                  >
-                    + Joueur
-                  </button>
-                </div>
+              <div className="dash-form-group">
+                <label className="dash-form-label">Consignes / Informations complémentaires (envoyées par Email & Notification)</label>
+                <input
+                  type="text"
+                  className="dash-form-input"
+                  value={matchFormData.notes || ''}
+                  onChange={(e) => setMatchFormData({ ...matchFormData, notes: e.target.value })}
+                  placeholder="Ex : Présence vocale Discord 15 min avant, serveur Paris..."
+                />
               </div>
 
               <div className="dash-form-group">
@@ -8982,13 +9149,32 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                   Annuler
                 </button>
                 <button type="submit" className="btn-dash-reject">
-                  {editingMatch ? (matchFormData.status === 'live' ? 'Diffuser en Direct ' : 'Sauvegarder') : 'Programmer le Match'}
+                  {editingMatch
+                    ? (matchFormData.status === 'live' ? 'Diffuser en Direct' : 'Sauvegarder & Notifier')
+                    : ((matchFormData.invitedPlayers || []).length > 0 ? 'Programmer & Envoyer Invitations' : 'Programmer le Match')}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* MODAL : CONFIRMATIONS, REMPLACEMENTS & VALIDATION DU MATCH */}
+      <MatchInvitationsModal
+        isOpen={Boolean(showInvitesModalMatch)}
+        onClose={() => setShowInvitesModalMatch(null)}
+        match={showInvitesModalMatch}
+        playersList={playersList}
+        usersList={allUsersList}
+        onMatchUpdated={(updated) => {
+          if (updated) {
+            setMatches((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+            setShowInvitesModalMatch(updated);
+          }
+          refreshMatchesOnly();
+        }}
+        showToast={showToast}
+      />
 
       {/* MODAL: AJOUTER OU MODIFIER UN JOUEUR */}
       {showPlayerModal && (

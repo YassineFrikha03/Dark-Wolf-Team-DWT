@@ -31,9 +31,41 @@ const matchSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['upcoming', 'live', 'finished'],
+      enum: ['upcoming', 'live', 'finished', 'cancelled'],
       default: 'upcoming'
     },
+    lineupStatus: {
+      type: String,
+      enum: ['awaiting_confirmations', 'validated', 'cancelled'],
+      default: 'awaiting_confirmations'
+    },
+    lineupValidatedAt: {
+      type: Date
+    },
+    cancelledAt: {
+      type: Date
+    },
+    cancellationReason: {
+      type: String,
+      default: ''
+    },
+    notes: {
+      type: String,
+      default: ''
+    },
+    invitedPlayers: [
+      {
+        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        playerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', default: null },
+        gamertag: { type: String, required: true, trim: true },
+        email: { type: String, trim: true, lowercase: true, default: '' },
+        originGame: { type: String, default: '' },
+        status: { type: String, enum: ['pending', 'accepted', 'declined'], default: 'pending' },
+        invitedAt: { type: Date, default: Date.now },
+        respondedAt: { type: Date },
+        emailSent: { type: Boolean, default: false }
+      }
+    ],
     scoreDWT: {
       type: Number,
       default: 0

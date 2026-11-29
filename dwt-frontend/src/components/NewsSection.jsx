@@ -202,7 +202,7 @@ const NewsSection = ({ news = [], matches = [], onOpenPredictions }) => {
           </button>
 
           <div className="mstrip" id="mstrip" ref={mstripRef}>
-            {matches.map((m, i) => {
+            {matches.filter((m) => m.status !== 'cancelled').map((m, i) => {
               const isLive = m.status === 'live' || m.isLive;
               const oppName = m.opponent || m.t2 || 'Rival';
               const oppCode = oppName.slice(0, 3).toUpperCase();

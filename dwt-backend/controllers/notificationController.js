@@ -20,8 +20,8 @@ const getNotifications = async (req, res, next) => {
       query = {
         $or: [
           { recipient: req.user._id },
-          { recipientRole: 'user' },
-          { recipientRole: 'all' }
+          { recipient: null, recipientRole: 'user' },
+          { recipient: null, recipientRole: 'all' }
         ]
       };
     }
@@ -93,8 +93,8 @@ const markAllAsRead = async (req, res, next) => {
       query = {
         $or: [
           { recipient: req.user._id },
-          { recipientRole: 'user' },
-          { recipientRole: 'all' }
+          { recipient: null, recipientRole: 'user' },
+          { recipient: null, recipientRole: 'all' }
         ]
       };
     }

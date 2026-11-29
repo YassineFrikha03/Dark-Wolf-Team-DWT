@@ -24,6 +24,13 @@ const {
   cutHighlightClip,
   concatHighlightClips
 } = require('../utils/videoHighlights');
+const {
+  resolveInvitedCandidates,
+  syncConfirmedPlayersFromInvites,
+  findUserInvitationIndex,
+  dispatchMatchInvitations,
+  notifyInvitedPlayersOfMatchDecision
+} = require('../utils/matchInvitations');
 
 // Tampon mémoire temps réel des segments WebM pour lecture fluide 60 FPS MSE des spectateurs
 const liveStreamBuffers = new Map();
@@ -87,7 +94,7 @@ const getMatchById = async (req, res, next) => {
   }
 };
 
-// @desc    Créer un nouveau match
+// @desc    Créer un nouveau match (et envoyer invitations email + espace joueur si joueurs sélectionnés)
 // @route   POST /api/matches
 // @access  Privé (Admin/Staff)
 const createMatch = async (req, res, next) => {
@@ -98,14 +105,40 @@ const createMatch = async (req, res, next) => {
       payload.scoreDWT = 0;
       payload.scoreOpponent = 0;
     }
-    if (Array.isArray(payload.confirmedPlayers)) {
-      payload.confirmedPlayers = [...new Set(payload.confirmedPlayers.map((p) => String(p || '').trim()).filter(Boolean))];
+
+    const rawInvites = Array.isArray(payload.invitedPlayers) ? payload.invitedPlayers : [];
+    const resolvedInvites = await resolveInvitedCandidates(rawInvites, []);
+
+    if (resolvedInvites.length > 0) {
+      payload.invitedPlayers = resolvedInvites;
+      payload.lineupStatus = 'awaiting_confirmations';
+      payload.confirmedPlayers = resolvedInvites
+        .filter((i) => i.status === 'accepted')
+        .map((i) => i.gamertag);
+    } else {
+      payload.invitedPlayers = [];
+      payload.lineupStatus = 'validated';
+      if (Array.isArray(payload.confirmedPlayers)) {
+        payload.confirmedPlayers = [...new Set(payload.confirmedPlayers.map((p) => String(p || '').trim()).filter(Boolean))];
+      }
     }
+
     const match = await Match.create(payload);
+
+    let inviteSummary = { notificationsCreated: 0, emailsAttempted: 0, emailsSent: 0 };
+    if (match.invitedPlayers && match.invitedPlayers.length > 0) {
+      inviteSummary = await dispatchMatchInvitations(match, match.invitedPlayers);
+      match.markModified('invitedPlayers');
+      await match.save();
+    }
+
     res.status(201).json({
       success: true,
-      message: 'Match programmé avec succès !',
-      match
+      message: match.invitedPlayers?.length > 0
+        ? `Match programmé ! ${match.invitedPlayers.length} invitation(s) envoyée(s) (${inviteSummary.notificationsCreated} notif. espace joueur, ${inviteSummary.emailsSent}/${inviteSummary.emailsAttempted} email(s)).`
+        : 'Match programmé avec succès !',
+      match,
+      inviteSummary
     });
   } catch (error) {
     next(error);
@@ -219,13 +252,48 @@ const updateMatch = async (req, res, next) => {
     }
 
     const setFields = { ...req.body };
+
+    if (setFields.status === 'live') {
+      if (existingMatch.status === 'cancelled') {
+        return res.status(400).json({
+          success: false,
+          message: 'Ce match a été annulé et ne peut pas être lancé en direct.'
+        });
+      }
+      const hasInvites = Array.isArray(existingMatch.invitedPlayers) && existingMatch.invitedPlayers.length > 0;
+      const isLineupValidated = (setFields.lineupStatus || existingMatch.lineupStatus) === 'validated';
+      if (hasInvites && !isLineupValidated) {
+        return res.status(400).json({
+          success: false,
+          message: 'Validation requise : attendez la confirmation des joueurs invités puis cliquez sur "Valider le Match" avant de le démarrer.'
+        });
+      }
+    }
+
     const effectiveGame = typeof req.body.game === 'string' ? req.body.game : existingMatch.game;
     const gamePreset = getPresetForGame(effectiveGame);
     if (!gamePreset.hasScore) {
       setFields.scoreDWT = 0;
       setFields.scoreOpponent = 0;
     }
-    if (Array.isArray(req.body.confirmedPlayers)) {
+
+    let newlyAddedInvites = [];
+    if (Array.isArray(req.body.invitedPlayers)) {
+      const prevKeys = new Set(
+        (existingMatch.invitedPlayers || []).map((i) => String(i.gamertag || '').trim().toLowerCase())
+      );
+      const resolved = await resolveInvitedCandidates(req.body.invitedPlayers, existingMatch.invitedPlayers || []);
+      setFields.invitedPlayers = resolved;
+      newlyAddedInvites = resolved.filter(
+        (i) => !prevKeys.has(String(i.gamertag || '').trim().toLowerCase()) && i.status === 'pending'
+      );
+      if (resolved.length > 0) {
+        setFields.confirmedPlayers = resolved.filter((i) => i.status === 'accepted').map((i) => i.gamertag);
+        if (!setFields.lineupStatus && existingMatch.lineupStatus === 'validated' && newlyAddedInvites.length > 0) {
+          setFields.lineupStatus = 'awaiting_confirmations';
+        }
+      }
+    } else if (Array.isArray(req.body.confirmedPlayers)) {
       setFields.confirmedPlayers = [...new Set(req.body.confirmedPlayers.map((p) => String(p || '').trim()).filter(Boolean))];
     }
 
@@ -263,6 +331,15 @@ const updateMatch = async (req, res, next) => {
       returnDocument: 'after',
       runValidators: true
     });
+
+    if (newlyAddedInvites.length > 0) {
+      const targetDocs = (match.invitedPlayers || []).filter((ip) =>
+        newlyAddedInvites.some((n) => String(n.gamertag || '').trim().toLowerCase() === String(ip.gamertag || '').trim().toLowerCase())
+      );
+      await dispatchMatchInvitations(match, targetDocs);
+      match.markModified('invitedPlayers');
+      await match.save();
+    }
 
     if (gameChanged || opponentChanged || resetToUpcoming) {
       try {
@@ -381,13 +458,14 @@ const deleteMatch = async (req, res, next) => {
   }
 };
 
-// @desc    Confirmer ou annuler sa présence à un match / scrim (RSVP)
+// @desc    Confirmer ou refuser sa participation à un match / scrim (RSVP / Invitation)
 // @route   POST /api/matches/:id/rsvp
 // @access  Privé (Joueur / Membre)
 const rsvpMatch = async (req, res, next) => {
   try {
     const { status, gamertag } = req.body;
-    const playerGamertag = gamertag || req.user?.gamertag;
+    const isAccept = status === 'confirmed' || status === 'accepted';
+    const playerGamertag = (gamertag || req.user?.gamertag || req.user?.name || '').trim();
 
     if (!playerGamertag) {
       return res.status(400).json({
@@ -404,21 +482,212 @@ const rsvpMatch = async (req, res, next) => {
       });
     }
 
-    const currentConfirmed = match.confirmedPlayers || [];
-    if (status === 'confirmed') {
-      if (!currentConfirmed.includes(playerGamertag)) {
-        match.confirmedPlayers = [...currentConfirmed, playerGamertag];
+    if (match.status === 'cancelled') {
+      return res.status(400).json({
+        success: false,
+        message: 'Ce match a été annulé par l administration.'
+      });
+    }
+
+    const inviteIdx = findUserInvitationIndex(match, req.user, playerGamertag);
+    const hasInviteList = Array.isArray(match.invitedPlayers) && match.invitedPlayers.length > 0;
+
+    if (inviteIdx !== -1) {
+      match.invitedPlayers[inviteIdx].status = isAccept ? 'accepted' : 'declined';
+      match.invitedPlayers[inviteIdx].respondedAt = new Date();
+      if (!match.invitedPlayers[inviteIdx].userId && req.user?._id) {
+        match.invitedPlayers[inviteIdx].userId = req.user._id;
+      }
+      match.markModified('invitedPlayers');
+      syncConfirmedPlayersFromInvites(match);
+    } else if (!hasInviteList) {
+      const currentConfirmed = match.confirmedPlayers || [];
+      if (isAccept) {
+        if (!currentConfirmed.some((g) => g.toLowerCase() === playerGamertag.toLowerCase())) {
+          match.confirmedPlayers = [...currentConfirmed, playerGamertag];
+        }
+      } else {
+        match.confirmedPlayers = currentConfirmed.filter((g) => g.toLowerCase() !== playerGamertag.toLowerCase());
       }
     } else {
-      match.confirmedPlayers = currentConfirmed.filter((g) => g !== playerGamertag);
+      return res.status(403).json({
+        success: false,
+        message: 'Vous ne faites pas partie de la liste des joueurs invités pour ce match.'
+      });
     }
 
     await match.save();
 
+    if (req.user?._id) {
+      await Notification.updateMany(
+        {
+          recipient: req.user._id,
+          type: 'match_invite',
+          'metadata.matchId': String(match._id)
+        },
+        {
+          $set: {
+            isRead: true,
+            'metadata.invitedStatus': isAccept ? 'accepted' : 'declined'
+          }
+        }
+      ).catch(() => {});
+
+      const acceptedCount = (match.invitedPlayers || []).filter((i) => i.status === 'accepted').length;
+      const totalInvited = (match.invitedPlayers || []).length;
+      await Notification.create({
+        recipient: null,
+        recipientRole: 'admin',
+        type: 'match_update',
+        title: isAccept
+          ? `Confirmation Match : ${playerGamertag} a ACCEPTÉ`
+          : `Refus Match : ${playerGamertag} a DÉCLINÉ`,
+        message: `${playerGamertag} a ${isAccept ? 'accepté' : 'décliné'} l'invitation pour ${match.game} (DWT vs ${match.opponent}). Confirmés : ${acceptedCount}/${totalInvited || match.confirmedPlayers.length}.`,
+        metadata: {
+          matchId: String(match._id),
+          playerGamertag,
+          rsvpStatus: isAccept ? 'accepted' : 'declined'
+        }
+      }).catch(() => {});
+    }
+
     res.status(200).json({
       success: true,
-      message: status === 'confirmed' ? 'Présence confirmée avec succès' : 'Absence enregistrée',
-      confirmedPlayers: match.confirmedPlayers
+      message: isAccept ? 'Participation acceptée et confirmée avec succès' : 'Absence / refus enregistré et signalé à l admin',
+      confirmedPlayers: match.confirmedPlayers,
+      invitedPlayers: match.invitedPlayers,
+      match
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Ajouter / remplacer les joueurs invités sur un match programmé et notifier les nouveaux sélectionnés
+// @route   PUT /api/matches/:id/invitations
+// @access  Privé (Admin / Modérateur)
+const updateMatchInvitations = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Match introuvable' });
+    }
+    if (match.status === 'cancelled' || match.status === 'finished') {
+      return res.status(400).json({
+        success: false,
+        message: 'Impossible de modifier les invitations d un match terminé ou annulé.'
+      });
+    }
+
+    const rawInvites = Array.isArray(req.body?.invitedPlayers) ? req.body.invitedPlayers : [];
+    const renotifyPending = Boolean(req.body?.renotifyPending);
+    const prevTags = new Set(
+      (match.invitedPlayers || []).map((i) => String(i.gamertag || '').trim().toLowerCase())
+    );
+
+    const resolved = await resolveInvitedCandidates(rawInvites, match.invitedPlayers || []);
+    match.invitedPlayers = resolved;
+    syncConfirmedPlayersFromInvites(match);
+
+    // Si la feuille contenait des changements en attente, repasser en attente de confirmations si besoin
+    if (resolved.some((i) => i.status === 'pending') && match.lineupStatus === 'validated') {
+      match.lineupStatus = 'awaiting_confirmations';
+    } else if (resolved.length > 0 && !match.lineupStatus) {
+      match.lineupStatus = 'awaiting_confirmations';
+    }
+
+    const toNotify = resolved.filter((i) => {
+      const isNew = !prevTags.has(String(i.gamertag || '').trim().toLowerCase());
+      return isNew || (renotifyPending && i.status === 'pending');
+    });
+
+    const inviteSummary = await dispatchMatchInvitations(match, toNotify);
+    match.markModified('invitedPlayers');
+    await match.save();
+
+    res.status(200).json({
+      success: true,
+      message: toNotify.length > 0
+        ? `${toNotify.length} nouvelle(s) invitation(s) envoyée(s) (${inviteSummary.notificationsCreated} notif., ${inviteSummary.emailsSent}/${inviteSummary.emailsAttempted} email(s)).`
+        : 'Liste des joueurs invités mise à jour.',
+      match,
+      inviteSummary
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Valider définitivement la feuille de match une fois les joueurs acceptés
+// @route   POST /api/matches/:id/validate-lineup
+// @access  Privé (Admin / Modérateur)
+const validateMatchLineup = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Match introuvable' });
+    }
+    if (match.status === 'cancelled') {
+      return res.status(400).json({ success: false, message: 'Un match annulé ne peut pas être validé.' });
+    }
+
+    const invites = match.invitedPlayers || [];
+    const accepted = invites.filter((i) => i.status === 'accepted');
+
+    if (invites.length > 0 && accepted.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Aucun joueur invité n a encore accepté ce match. Attendez au moins une confirmation ou remplacez les joueurs indisponibles.'
+      });
+    }
+
+    if (accepted.length > 0) {
+      match.confirmedPlayers = accepted.map((i) => i.gamertag);
+    }
+    match.lineupStatus = 'validated';
+    match.lineupValidatedAt = new Date();
+    await match.save();
+
+    const notifyRes = await notifyInvitedPlayersOfMatchDecision(match, 'validated');
+
+    res.status(200).json({
+      success: true,
+      message: `Match validé ! ${match.confirmedPlayers.length} joueur(s) confirmé(s) notifié(s) pour effectuer la rencontre.`,
+      match,
+      notifyRes
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Annuler un match si aucun remplacement/effectif disponible et notifier les joueurs
+// @route   POST /api/matches/:id/cancel
+// @access  Privé (Admin / Modérateur)
+const cancelMatch = async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Match introuvable' });
+    }
+    if (match.status === 'finished') {
+      return res.status(400).json({ success: false, message: 'Impossible d annuler un match déjà terminé.' });
+    }
+
+    const reason = String(req.body?.reason || 'Effectif insuffisant / joueurs indisponibles').trim();
+    match.status = 'cancelled';
+    match.lineupStatus = 'cancelled';
+    match.cancelledAt = new Date();
+    match.cancellationReason = reason;
+    await match.save();
+
+    const notifyRes = await notifyInvitedPlayersOfMatchDecision(match, 'cancelled', reason);
+
+    res.status(200).json({
+      success: true,
+      message: `Match annulé (${notifyRes.notificationsCreated} notification(s) et ${notifyRes.emailsSent} email(s) envoyés).`,
+      match,
+      notifyRes
     });
   } catch (error) {
     next(error);
@@ -1729,6 +1998,15 @@ const startLiveMatchStream = async (req, res, next) => {
     if (!match) {
       return res.status(404).json({ success: false, message: 'Match introuvable' });
     }
+    if (match.status === 'cancelled') {
+      return res.status(400).json({ success: false, message: 'Impossible de diffuser un match annulé.' });
+    }
+    if ((match.invitedPlayers || []).length > 0 && match.lineupStatus !== 'validated') {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation requise : attendez la confirmation des joueurs invités et cliquez sur "Valider le Match" avant de lancer le direct.'
+      });
+    }
 
     if (!fs.existsSync(UPLOADS_DIR)) {
       fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1947,6 +2225,9 @@ module.exports = {
   updateMatch,
   deleteMatch,
   rsvpMatch,
+  updateMatchInvitations,
+  validateMatchLineup,
+  cancelMatch,
   generateMatchAnalysis,
   getMatchAnalysis,
   publishHighlight,
