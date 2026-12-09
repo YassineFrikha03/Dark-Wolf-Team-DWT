@@ -6,8 +6,10 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Video = require('../models/Video');
 const News = require('../models/News');
-const { saveFileToGridFS } = require('../utils/gridfsStorage');
+const { saveFileToGridFS, deleteGridFSFile } = require('../utils/gridfsStorage');
 const { syncMatchHighlightsToCollection } = require('./highlightController');
+const PlayerPerformance = require('../models/PlayerPerformance');
+const { generateAndSyncPlayerPerformancesForMatch } = require('../utils/playerPerformanceEngine');
 const {
   getPresetForGame,
   getEffectiveOpponentLabel,
@@ -523,6 +525,14 @@ const deleteMatch = async (req, res, next) => {
         message: 'Match introuvable'
       });
     }
+
+    const oldPerfs = await PlayerPerformance.find({ match: match._id }).select('highlight.gridfsFileId').lean();
+    for (const op of oldPerfs) {
+      if (op.highlight?.gridfsFileId) {
+        await deleteGridFSFile(op.highlight.gridfsFileId).catch(() => {});
+      }
+    }
+    await PlayerPerformance.deleteMany({ match: match._id }).catch(() => {});
 
     res.status(200).json({
       success: true,
@@ -1398,6 +1408,22 @@ const buildAndSaveAnalysis = async (match, options = {}) => {
     await syncMatchHighlightsToCollection(match);
   } catch (syncErr) {
     console.error('Erreur synchronisation collection Highlight :', syncErr.message);
+  }
+  try {
+    await generateAndSyncPlayerPerformancesForMatch(match, {
+      localVideoPath,
+      rawBaseVideoUrl,
+      totalDurationSec,
+      momentWindows,
+      preset,
+      hasOpp,
+      opponentName,
+      hasScoreActive,
+      realScoreDWT,
+      realScoreOpp
+    });
+  } catch (perfErr) {
+    console.error('Erreur generation highlights prives & rapports joueurs :', perfErr.message);
   }
   return match;
 };

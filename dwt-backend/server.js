@@ -89,6 +89,7 @@ const highlightRoutes = require('./routes/highlightRoutes');
 const giftRoutes = require('./routes/giftRoutes');
 const credentialRequestRoutes = require('./routes/credentialRequestRoutes');
 const moderationRoutes = require('./routes/moderationRoutes');
+const playerPerformanceRoutes = require('./routes/playerPerformanceRoutes');
 
 // Montage des routes d'API
 app.use('/api/auth', authRoutes);
@@ -121,6 +122,7 @@ app.use('/api/highlights', highlightRoutes);
 app.use('/api/gifts', giftRoutes);
 app.use('/api/credential-requests', credentialRequestRoutes);
 app.use('/api/moderation', moderationRoutes);
+app.use('/api/player-performances', playerPerformanceRoutes);
 
 // Route d'accueil & de santé de l'API
 app.get('/', (req, res) => {

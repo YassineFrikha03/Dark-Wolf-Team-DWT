@@ -49,7 +49,8 @@ import {
   AlertTriangle,
   Edit3,
   Gift,
-  KeyRound
+  KeyRound,
+  Film
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
@@ -59,6 +60,7 @@ import MemberActivitiesSection from '../components/MemberActivitiesSection';
 import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
 import PlayerGiftsShowcaseCard from '../components/PlayerGiftsShowcaseCard';
 import PlayerCredentialRequestModal from '../components/PlayerCredentialRequestModal';
+import PlayerPerformancesSection from '../components/PlayerPerformancesSection';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { computeUnifiedNicknameCheck } from '../utils/nicknamePolicy';
@@ -107,6 +109,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   // Modal d'édition de profil et securite identifiants
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [showCredentialModal, setShowCredentialModal] = useState(false);
+  const [targetPerfMatchId, setTargetPerfMatchId] = useState(null);
 
   // Messagerie Joueur & Coéquipiers
   const [chatConversations, setChatConversations] = useState([]);
@@ -623,7 +626,10 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       setUnreadNotifCount((prev) => Math.max(0, prev - 1));
 
       // Navigation contextuelle
-      if (notif.type === 'disciplinary_warning' || notif.metadata?.warningId) {
+      if (notif.type === 'player_performance' || notif.metadata?.performanceId) {
+        if (notif.metadata?.matchId) setTargetPerfMatchId(notif.metadata.matchId);
+        setActiveNav('Mes Performances');
+      } else if (notif.type === 'disciplinary_warning' || notif.metadata?.warningId) {
         setActiveNav('Kit Joueur & Charte');
       } else if (notif.type === 'credential_change' || notif.metadata?.credentialRequestId) {
         setActiveNav('Mon Profil');
@@ -903,6 +909,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     { label: 'Mon Équipe', icon: <Users size={18} /> },
     { label: 'Planning & Scrims', icon: <Clock size={18} /> },
     { label: 'Mes Matchs', icon: <Calendar size={18} /> },
+    { label: 'Mes Performances', icon: <Film size={18} /> },
     { label: 'Kit Joueur & Charte', icon: <Shield size={18} /> },
     { label: 'Messagerie & Équipe', icon: <MessageSquare size={18} /> },
     { label: 'Pronostics', icon: <Target size={18} /> },
@@ -1032,6 +1039,11 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   {myPendingInvites.length}
                 </span>
               )}
+              {item.label === 'Mes Performances' && myPlayedFinishedMatches.length > 0 && (
+                <span style={{ marginLeft: 'auto', background: '#38bdf8', color: '#05070c', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '900' }}>
+                  {myPlayedFinishedMatches.length}
+                </span>
+              )}
               {item.label === 'Classement' && publishedGifts.length > 0 && (
                 <span style={{ marginLeft: 'auto', background: '#f59e0b', color: '#05070c', fontSize: '10px', padding: '1px 6px', borderRadius: '10px', fontWeight: '900' }}>
                   {publishedGifts.length}
@@ -1135,7 +1147,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           title="Cliquer pour voir et marquer comme lu"
                         >
                           <div style={{ marginTop: '2px', flexShrink: 0 }}>
-                            {n.type === 'disciplinary_warning' ? (
+                            {n.type === 'player_performance' ? (
+                              <Film size={18} color="#38bdf8" />
+                            ) : n.type === 'disciplinary_warning' ? (
                               <AlertTriangle size={18} color="#ef4444" />
                             ) : n.type === 'credential_change' ? (
                               <KeyRound size={18} color="#38bdf8" />
@@ -2682,9 +2696,35 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                                 </button>
                               </>
                             ) : isFinished ? (
-                              <span style={{ fontSize: '11px', color: playedThisMatch ? '#4ade80' : '#94a3b8', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: playedThisMatch ? '1px solid rgba(34,197,94,0.4)' : '1px solid #1e293b', fontWeight: '700' }}>
-                                {playedThisMatch ? 'Match Joué • Stats Prêtes' : 'Match Terminé'}
-                              </span>
+                              <>
+                                <span style={{ fontSize: '11px', color: playedThisMatch ? '#4ade80' : '#94a3b8', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: playedThisMatch ? '1px solid rgba(34,197,94,0.4)' : '1px solid #1e293b', fontWeight: '700' }}>
+                                  {playedThisMatch ? 'Match Joué • Stats Prêtes' : 'Match Terminé'}
+                                </span>
+                                {playedThisMatch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTargetPerfMatchId(m._id);
+                                      setActiveNav('Mes Performances');
+                                    }}
+                                    style={{
+                                      background: 'rgba(56, 189, 248, 0.16)',
+                                      border: '1px solid #38bdf8',
+                                      color: '#38bdf8',
+                                      padding: '6px 12px',
+                                      borderRadius: '6px',
+                                      fontSize: '12px',
+                                      fontWeight: '800',
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px'
+                                    }}
+                                  >
+                                    <Film size={13} /> Mon Highlight Prive & Rapport
+                                  </button>
+                                )}
+                              </>
                             ) : (
                               <span style={{ fontSize: '11px', color: '#64748b', padding: '6px 10px', background: '#0a0d16', borderRadius: '4px', border: '1px solid #1e293b' }}>
                                 Spectateur uniquement
@@ -3654,6 +3694,18 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
               </div>
             );
           })()}
+
+          {/* =========================================================================
+              VUE : MES PERFORMANCES & HIGHLIGHTS PRIVES INDIVIDUELS
+              ========================================================================= */}
+          {activeNav === 'Mes Performances' && (
+            <PlayerPerformancesSection
+              user={user}
+              initialMatchId={targetPerfMatchId}
+              onClearInitialMatchId={() => setTargetPerfMatchId(null)}
+              showToast={showToast}
+            />
+          )}
         </main>
       </div>
 

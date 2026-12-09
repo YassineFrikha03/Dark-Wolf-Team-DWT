@@ -1034,9 +1034,14 @@ const MatchHighlightsAdminSection = ({ matches = [], onRefreshMatches, showToast
 
             {/* Joueurs réels qui ont joué le match */}
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase', marginBottom: '5px' }}>
-                <Users size={12} color="#38bdf8" />
-                <span>Joueurs ayant joué le match :</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', marginBottom: '5px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase' }}>
+                  <Users size={12} color="#38bdf8" />
+                  <span>Joueurs ayant joué le match :</span>
+                </div>
+                <span style={{ fontSize: '10px', color: '#4ade80', fontWeight: '700' }}>
+                  + Highlight prive individuel & rapport (Points forts / faibles) auto-publies dans chaque Espace Joueur
+                </span>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                 {matchPlayedBy.length > 0 ? (

@@ -4,6 +4,7 @@ const Highlight = require('../models/Highlight');
 const Match = require('../models/Match');
 const { resolveLocalUploadPath } = require('../utils/videoHighlights');
 const { saveFileToGridFS, deleteGridFSFile, streamGridFSFile } = require('../utils/gridfsStorage');
+const { generateAndSyncPlayerPerformancesForMatch } = require('../utils/playerPerformanceEngine');
 
 const MAX_GRIDFS_FILE_BYTES = 45 * 1024 * 1024; // 45 Mo max par highlight en GridFS (protège le quota Atlas)
 
@@ -262,6 +263,9 @@ const syncAllHighlights = async (req, res, next) => {
     for (const match of matches) {
       const docs = await syncMatchHighlightsToCollection(match);
       totalSynced += docs.length;
+      await generateAndSyncPlayerPerformancesForMatch(match).catch((err) => {
+        console.error('Erreur sync highlights prives joueurs :', err.message);
+      });
     }
 
     const highlights = await Highlight.find().sort({ createdAt: -1 });
