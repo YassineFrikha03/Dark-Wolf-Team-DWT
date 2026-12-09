@@ -1,0 +1,442 @@
+/* ==========================================================================
+   PARTNERS & SPONSOR DETAIL SHOWCASE
+   Theme Officiel Dark Wolf Team : Onyx #080808, Dark #0e0e0e/#141414, Crimson #cc2222
+   Typographies : Orbitron, Rajdhani, Inter
+   ========================================================================== */
+
+.dwt-partners-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: rgba(5, 5, 7, 0.92);
+  backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.dwt-partners-shell {
+  width: 100%;
+  max-width: 1080px;
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--dark1, #0e0e0e);
+  border: 1px solid var(--gray1, #2a2a2a);
+  border-top: 3px solid var(--sponsor-accent, var(--red, #cc2222));
+  border-radius: 10px;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.92), 0 0 40px rgba(204, 34, 34, 0.14);
+  color: var(--light, #d4d4d4);
+  position: relative;
+}
+
+.dwt-partners-shell.is-detail {
+  max-width: 980px;
+}
+
+.dwt-partners-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  background: var(--black, #080808);
+  border-bottom: 1px solid var(--gray1, #2a2a2a);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.dwt-partners-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dwt-partners-certified-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--white, #f0f0f0);
+  padding: 4px 11px;
+  border-radius: 4px;
+  background: rgba(204, 34, 34, 0.14);
+  border: 1px solid rgba(204, 34, 34, 0.45);
+}
+
+.dwt-partners-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  color: var(--light, #d4d4d4);
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.dwt-partners-back-btn:hover {
+  border-color: var(--red, #cc2222);
+  color: #ffffff;
+  background: rgba(204, 34, 34, 0.15);
+}
+
+.dwt-partners-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  color: var(--white, #f0f0f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.dwt-partners-close-btn:hover {
+  background: var(--red, #cc2222);
+  border-color: var(--red, #cc2222);
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   VUE 1 : FICHE DETAILLEE DU SPONSOR SELECTIONNE
+   ========================================================================== */
+
+.dwt-sponsor-detail-hero {
+  position: relative;
+  padding: 28px 28px 24px;
+  background:
+    radial-gradient(circle at 88% 18%, var(--sponsor-glow, rgba(204, 34, 34, 0.18)), transparent 48%),
+    linear-gradient(180deg, #0b0b0e 0%, var(--dark1, #0e0e0e) 100%);
+  border-bottom: 1px solid var(--gray1, #2a2a2a);
+}
+
+.dwt-sponsor-detail-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.dwt-sponsor-detail-logo-box {
+  width: 84px;
+  height: 84px;
+  border-radius: 10px;
+  background: var(--black, #080808);
+  border: 1px solid var(--sponsor-accent, var(--red, #cc2222));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65), 0 0 22px var(--sponsor-glow, rgba(204, 34, 34, 0.2));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  flex-shrink: 0;
+}
+
+.dwt-sponsor-detail-logo-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.dwt-sponsor-detail-meta {
+  flex: 1;
+  min-width: 240px;
+}
+
+.dwt-sponsor-tier-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.dwt-sponsor-tier-badge {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgba(204, 34, 34, 0.18);
+  border: 1px solid var(--red, #cc2222);
+  color: #ffffff;
+}
+
+.dwt-sponsor-since-badge {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  color: var(--silver, #9a9a9a);
+}
+
+.dwt-sponsor-detail-title {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+  margin: 0;
+  line-height: 1.15;
+}
+
+.dwt-sponsor-detail-category {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sponsor-accent, var(--red, #cc2222));
+  margin-top: 4px;
+}
+
+.dwt-sponsor-detail-tagline {
+  font-size: 14px;
+  color: var(--light, #d4d4d4);
+  margin: 10px 0 0;
+  line-height: 1.55;
+  max-width: 720px;
+}
+
+.dwt-sponsor-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.dwt-sponsor-metric-card {
+  background: var(--black, #080808);
+  border: 1px solid var(--gray1, #2a2a2a);
+  border-left: 3px solid var(--sponsor-accent, var(--red, #cc2222));
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+
+.dwt-sponsor-metric-label {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--silver, #9a9a9a);
+}
+
+.dwt-sponsor-metric-val {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 15px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-top: 3px;
+}
+
+.dwt-sponsor-detail-body {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 20px;
+  padding: 24px 28px;
+}
+
+.dwt-sponsor-panel {
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  border-radius: 8px;
+  padding: 18px 20px;
+}
+
+.dwt-sponsor-panel-title {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px 0;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--gray1, #2a2a2a);
+}
+
+.dwt-sponsor-highlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dwt-sponsor-highlight-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--black, #080808);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--light, #d4d4d4);
+  line-height: 1.45;
+}
+
+.dwt-sponsor-perk-box {
+  background: linear-gradient(145deg, #110b0c 0%, var(--black, #080808) 100%);
+  border: 1px solid rgba(204, 34, 34, 0.45);
+  border-radius: 8px;
+  padding: 18px;
+}
+
+.dwt-sponsor-code-ticket {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--dark2, #141414);
+  border: 1px dashed var(--red, #cc2222);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 12px;
+}
+
+.dwt-sponsor-primary-cta {
+  width: 100%;
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 6px;
+  background: var(--red, #cc2222);
+  border: 1px solid #e02e2e;
+  color: #ffffff;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.dwt-sponsor-primary-cta:hover {
+  background: #e02626;
+  box-shadow: 0 6px 20px rgba(204, 34, 34, 0.4);
+  transform: translateY(-1px);
+}
+
+.dwt-sponsor-switcher-bar {
+  padding: 14px 28px 20px;
+  border-top: 1px solid var(--gray1, #2a2a2a);
+  background: var(--black, #080808);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dwt-sponsor-switch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 4px;
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  color: var(--silver, #9a9a9a);
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.dwt-sponsor-switch-pill:hover,
+.dwt-sponsor-switch-pill.active {
+  border-color: var(--red, #cc2222);
+  color: #ffffff;
+  background: rgba(204, 34, 34, 0.16);
+}
+
+/* ==========================================================================
+   VUE 2 : HUB / PAGE COMPLETE DES SPONSORS & PARTENAIRES
+   ========================================================================== */
+
+.dwt-sponsors-hub-header {
+  padding: 28px 28px 20px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(204, 34, 34, 0.16), transparent 55%),
+    var(--black, #080808);
+  border-bottom: 1px solid var(--gray1, #2a2a2a);
+}
+
+.dwt-sponsors-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 16px;
+  padding: 22px 28px;
+}
+
+.dwt-sponsors-hub-card {
+  background: var(--dark2, #141414);
+  border: 1px solid var(--gray1, #2a2a2a);
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  transition: all 0.22s ease;
+  cursor: pointer;
+}
+
+.dwt-sponsors-hub-card:hover {
+  background: var(--dark3, #1a1a1a);
+  border-color: var(--card-accent, var(--red, #cc2222));
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 860px) {
+  .dwt-sponsor-detail-body {
+    grid-template-columns: 1fr;
+    padding: 18px;
+  }
+
+  .dwt-sponsor-detail-hero,
+  .dwt-sponsors-hub-header,
+  .dwt-sponsors-hub-grid,
+  .dwt-sponsor-switcher-bar {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .dwt-sponsor-detail-title {
+    font-size: 22px;
+  }
+}

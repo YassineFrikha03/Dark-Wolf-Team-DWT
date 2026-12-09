@@ -12,9 +12,24 @@ const sponsorSchema = new mongoose.Schema(
       default: 'Partenaire Officiel',
       trim: true
     },
+    tier: {
+      type: String,
+      default: 'Partenaire Officiel',
+      trim: true
+    },
+    partnerSince: {
+      type: String,
+      default: '2024',
+      trim: true
+    },
+    tagline: {
+      type: String,
+      default: '',
+      trim: true
+    },
     perk: {
       type: String,
-      default: 'PARTENAIRE HOMOLOGUÉ',
+      default: 'PARTENAIRE HOMOLOGUE',
       trim: true
     },
     desc: {
@@ -22,6 +37,25 @@ const sponsorSchema = new mongoose.Schema(
       default: '',
       trim: true
     },
+    collaborationDetails: {
+      type: String,
+      default: '',
+      trim: true
+    },
+    highlights: {
+      type: [String],
+      default: []
+    },
+    supportedRosters: {
+      type: [String],
+      default: []
+    },
+    keyMetrics: [
+      {
+        label: { type: String, trim: true, default: '' },
+        value: { type: String, trim: true, default: '' }
+      }
+    ],
     promoCode: {
       type: String,
       default: '',
@@ -44,7 +78,7 @@ const sponsorSchema = new mongoose.Schema(
     },
     accentColor: {
       type: String,
-      default: '#00e5ff',
+      default: '#cc2222',
       trim: true
     },
     order: {

@@ -81,13 +81,19 @@ export const SponsorsAdminSection = ({ showToast }) => {
   const [formData, setFormData] = useState({
     name: '',
     category: 'Partenaire Officiel',
+    tier: 'Partenaire Officiel',
+    partnerSince: '2024',
+    tagline: '',
     perk: 'PARTENAIRE HOMOLOGUE',
     desc: '',
+    collaborationDetails: '',
+    highlightsText: '',
+    supportedRostersText: 'Valorant, Counter-Strike 2, Blood Strike, EA Sports FC',
     promoCode: '',
     websiteUrl: '',
     logoUrl: '',
     iconName: 'Zap',
-    accentColor: '#00e5ff',
+    accentColor: '#cc2222',
     order: 0,
     isActive: true
   });
@@ -116,13 +122,19 @@ export const SponsorsAdminSection = ({ showToast }) => {
     setFormData({
       name: '',
       category: 'Partenaire Officiel',
+      tier: 'Partenaire Officiel',
+      partnerSince: '2025',
+      tagline: '',
       perk: 'CODE: DWT (-10%)',
       desc: '',
+      collaborationDetails: '',
+      highlightsText: '',
+      supportedRostersText: 'Valorant, Counter-Strike 2, Blood Strike, EA Sports FC',
       promoCode: '',
       websiteUrl: 'https://',
       logoUrl: '',
       iconName: 'Zap',
-      accentColor: '#f59e0b',
+      accentColor: '#cc2222',
       order: sponsors.length,
       isActive: true
     });
@@ -134,13 +146,19 @@ export const SponsorsAdminSection = ({ showToast }) => {
     setFormData({
       name: sponsor.name || '',
       category: sponsor.category || 'Partenaire Officiel',
+      tier: sponsor.tier || 'Partenaire Officiel',
+      partnerSince: sponsor.partnerSince || '2024',
+      tagline: sponsor.tagline || '',
       perk: sponsor.perk || '',
       desc: sponsor.desc || '',
+      collaborationDetails: sponsor.collaborationDetails || '',
+      highlightsText: Array.isArray(sponsor.highlights) ? sponsor.highlights.join('\n') : '',
+      supportedRostersText: Array.isArray(sponsor.supportedRosters) ? sponsor.supportedRosters.join(', ') : '',
       promoCode: sponsor.promoCode || '',
       websiteUrl: sponsor.websiteUrl || '',
       logoUrl: sponsor.logoUrl || '',
       iconName: sponsor.iconName || 'Zap',
-      accentColor: sponsor.accentColor || '#00e5ff',
+      accentColor: sponsor.accentColor || '#cc2222',
       order: sponsor.order || 0,
       isActive: sponsor.isActive !== false
     });
@@ -228,15 +246,29 @@ export const SponsorsAdminSection = ({ showToast }) => {
 
     setSaving(true);
     try {
+      const payload = {
+        ...formData,
+        highlights: String(formData.highlightsText || '')
+          .split(/\n|;/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        supportedRosters: String(formData.supportedRostersText || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      };
+      delete payload.highlightsText;
+      delete payload.supportedRostersText;
+
       if (editingSponsor) {
-        const res = await API.put(`/sponsors/${editingSponsor._id}`, formData);
+        const res = await API.put(`/sponsors/${editingSponsor._id}`, payload);
         if (res.data?.success) {
           if (showToast) showToast('Sponsor mis a jour avec succes', 'success');
           fetchSponsors();
           setModalOpen(false);
         }
       } else {
-        const res = await API.post('/sponsors', formData);
+        const res = await API.post('/sponsors', payload);
         if (res.data?.success) {
           if (showToast) showToast('Nouveau sponsor ajoute avec succes', 'success');
           fetchSponsors();
@@ -914,16 +946,93 @@ export const SponsorsAdminSection = ({ showToast }) => {
                 </div>
               </div>
 
-              {/* Description detaillee (plein largeur, sans chevauchement) */}
+              {/* Description detaillee & Fiche Partenariat enrichie */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: '14px' }}>
+                <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                  <label className="dash-form-label">Rang / Niveau du Partenariat</label>
+                  <select
+                    className="dash-form-input"
+                    value={formData.tier}
+                    onChange={(e) => setFormData({ ...formData, tier: e.target.value })}
+                  >
+                    <option value="Partenaire Principal">Partenaire Principal</option>
+                    <option value="Partenaire Materiel Majeur">Partenaire Materiel Majeur</option>
+                    <option value="Equipementier Peripheriques">Equipementier Peripheriques</option>
+                    <option value="Partenaire Technologique">Partenaire Technologique</option>
+                    <option value="Diffuseur Officiel">Diffuseur Officiel</option>
+                    <option value="Partenaire Communaute">Partenaire Communaute</option>
+                    <option value="Marque Officielle Interne">Marque Officielle Interne</option>
+                    <option value="Partenaire Officiel">Partenaire Officiel</option>
+                  </select>
+                </div>
+
+                <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                  <label className="dash-form-label">Partenaire depuis (Annee)</label>
+                  <input
+                    type="text"
+                    className="dash-form-input"
+                    placeholder="Ex: 2024"
+                    value={formData.partnerSince}
+                    onChange={(e) => setFormData({ ...formData, partnerSince: e.target.value })}
+                  />
+                </div>
+              </div>
+
               <div className="dash-form-group" style={{ marginBottom: 0 }}>
-                <label className="dash-form-label">Description detaillee (pour le modal fans)</label>
+                <label className="dash-form-label">Accroche / Slogan sur la fiche detaillee</label>
+                <input
+                  type="text"
+                  className="dash-form-input"
+                  placeholder="Ex: Focus mental pur, energie durable et zero crash en competition."
+                  value={formData.tagline}
+                  onChange={(e) => setFormData({ ...formData, tagline: e.target.value })}
+                />
+              </div>
+
+              <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                <label className="dash-form-label">Description detaillee de la marque</label>
+                <textarea
+                  className="dash-form-input"
+                  rows={2}
+                  placeholder="Presentation de la marque partenaire et de son excellence..."
+                  value={formData.desc}
+                  onChange={(e) => setFormData({ ...formData, desc: e.target.value })}
+                  style={{ minHeight: '68px', resize: 'vertical' }}
+                />
+              </div>
+
+              <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                <label className="dash-form-label">Role & Collaboration avec la Dark Wolf Team</label>
+                <textarea
+                  className="dash-form-input"
+                  rows={2}
+                  placeholder="Expliquez comment ce sponsor equipe ou accompagne concretement les joueurs DWT..."
+                  value={formData.collaborationDetails}
+                  onChange={(e) => setFormData({ ...formData, collaborationDetails: e.target.value })}
+                  style={{ minHeight: '68px', resize: 'vertical' }}
+                />
+              </div>
+
+              <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                <label className="dash-form-label">Points forts / Equipements phares (1 par ligne)</label>
                 <textarea
                   className="dash-form-input"
                   rows={3}
-                  placeholder="Presentation du partenariat, engagement pour la meute, specifications de l'offre..."
-                  value={formData.desc}
-                  onChange={(e) => setFormData({ ...formData, desc: e.target.value })}
-                  style={{ minHeight: '80px', resize: 'vertical' }}
+                  placeholder={'Ex:\nCapteur optique 8000 Hz\nClaviers analogiques Rapid Trigger\nHomologue tournoi international'}
+                  value={formData.highlightsText}
+                  onChange={(e) => setFormData({ ...formData, highlightsText: e.target.value })}
+                  style={{ minHeight: '78px', resize: 'vertical' }}
+                />
+              </div>
+
+              <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                <label className="dash-form-label">Rosters & Divisions equipes (separes par virgule)</label>
+                <input
+                  type="text"
+                  className="dash-form-input"
+                  placeholder="Valorant, Counter-Strike 2, Blood Strike, EA Sports FC"
+                  value={formData.supportedRostersText}
+                  onChange={(e) => setFormData({ ...formData, supportedRostersText: e.target.value })}
                 />
               </div>
 

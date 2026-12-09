@@ -84,6 +84,17 @@ function AppContent() {
   // Additional destination modals
   const [isAchievementsOpen, setIsAchievementsOpen] = useState(false);
   const [isPartnersOpen, setIsPartnersOpen] = useState(false);
+  const [selectedSponsor, setSelectedSponsor] = useState(null);
+
+  const openPartnersModal = (sponsor = null) => {
+    setSelectedSponsor(sponsor || null);
+    setIsPartnersOpen(true);
+  };
+
+  const closePartnersModal = () => {
+    setIsPartnersOpen(false);
+    setSelectedSponsor(null);
+  };
   const [legalModal, setLegalModal] = useState({ isOpen: false, tab: 'privacy' });
   const [shopCategoryFilter, setShopCategoryFilter] = useState('All');
   const [isCustomStudioOpen, setIsCustomStudioOpen] = useState(() => {
@@ -346,6 +357,7 @@ function AppContent() {
         setFanPortal({ isOpen: false, mode: 'FAN' });
         setIsAchievementsOpen(false);
         setIsPartnersOpen(false);
+        setSelectedSponsor(null);
         setLegalModal({ isOpen: false, tab: 'privacy' });
         setIsCustomStudioOpen(false);
         document.body.style.overflow = '';
@@ -500,7 +512,11 @@ function AppContent() {
       txtLower.includes('partenaire') ||
       txtLower.includes('profiter de l\'offre')
     ) {
-      setIsPartnersOpen(true);
+      if (txtLower.includes('dubby')) {
+        openPartnersModal({ name: 'DUBBY ENERGY' });
+      } else {
+        openPartnersModal(null);
+      }
       return;
     }
 
@@ -786,7 +802,7 @@ function AppContent() {
             onOpenPlayer={goToPlayer}
             onOpenAdmin={goToAdmin}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
             onOpenCustomStudio={handleOpenCustomStudio}
@@ -807,7 +823,7 @@ function AppContent() {
             onOpenMembers={openMembers}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
@@ -852,7 +868,7 @@ function AppContent() {
             onOpenPlayer={goToPlayer}
             onOpenAdmin={goToAdmin}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
             onOpenCustomStudio={handleOpenCustomStudio}
@@ -866,7 +882,7 @@ function AppContent() {
             onOpenMembers={openMembers}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
@@ -887,7 +903,7 @@ function AppContent() {
             onOpenPlayer={goToPlayer}
             onOpenAdmin={goToAdmin}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
             onOpenCustomStudio={handleOpenCustomStudio}
@@ -901,7 +917,7 @@ function AppContent() {
             onOpenMembers={openMembers}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
@@ -922,7 +938,7 @@ function AppContent() {
             onOpenPlayer={goToPlayer}
             onOpenAdmin={goToAdmin}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
             onOpenCustomStudio={handleOpenCustomStudio}
@@ -936,7 +952,7 @@ function AppContent() {
             onOpenMembers={openMembers}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
-            onOpenPartners={() => setIsPartnersOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
             onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
             onSelectShopCategory={handleSelectShopCategory}
             onOpenShop={goToShop}
@@ -958,7 +974,7 @@ function AppContent() {
         onOpenPlayer={goToPlayer}
         onOpenAdmin={goToAdmin}
         onOpenAchievements={() => setIsAchievementsOpen(true)}
-        onOpenPartners={() => setIsPartnersOpen(true)}
+        onOpenPartners={() => openPartnersModal(null)}
         onSelectShopCategory={handleSelectShopCategory}
         onOpenShop={goToShop}
         onOpenCustomStudio={handleOpenCustomStudio}
@@ -970,7 +986,10 @@ function AppContent() {
         <HeroSlider onNavigate={handleHeroNavigate} />
 
         {/* Bandeau Animé des Sponsors & Marques Officielles */}
-        <SponsorsMarquee onOpenPartners={() => setIsPartnersOpen(true)} />
+        <SponsorsMarquee
+          onSelectSponsor={(sp) => openPartnersModal(sp)}
+          onOpenPartners={(sp) => openPartnersModal(sp || null)}
+        />
 
         {/* Featured Shop Collection */}
         <ShopSection
@@ -1014,7 +1033,7 @@ function AppContent() {
         onOpenMembers={openMembers}
         onOpenPlayer={goToPlayer}
         onOpenAchievements={() => setIsAchievementsOpen(true)}
-        onOpenPartners={() => setIsPartnersOpen(true)}
+        onOpenPartners={() => openPartnersModal(null)}
         onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
         onSelectShopCategory={handleSelectShopCategory}
         onOpenShop={goToShop}
@@ -1074,16 +1093,6 @@ function AppContent() {
         onClose={() => setIsAchievementsOpen(false)}
       />
 
-      {/* Partners & Sponsors Modal */}
-      <PartnersModal
-        isOpen={isPartnersOpen}
-        onClose={() => setIsPartnersOpen(false)}
-        onOpenContact={() => {
-          setIsPartnersOpen(false);
-          document.querySelector('#contact')?.scrollIntoView({ behavior: 'smooth' });
-        }}
-      />
-
       {/* Legal & Privacy & Terms Modal */}
       <LegalModal
         isOpen={legalModal.isOpen}
@@ -1095,6 +1104,25 @@ function AppContent() {
       <WolfChatbot />
         </>
       )}
+
+      {/* Partners & Selected Sponsor Detail Modal (accessible depuis toutes les vues publiques) */}
+      <PartnersModal
+        isOpen={isPartnersOpen}
+        selectedSponsor={selectedSponsor}
+        onSelectSponsor={setSelectedSponsor}
+        onClose={closePartnersModal}
+        onOpenShop={goToShop}
+        onOpenCustomStudio={handleOpenCustomStudio}
+        onOpenContact={() => {
+          closePartnersModal();
+          if (currentView !== 'site') {
+            goToSite();
+          }
+          setTimeout(() => {
+            document.querySelector('#contact')?.scrollIntoView({ behavior: 'smooth' });
+          }, 150);
+        }}
+      />
 
       {/* Studio Diffusion Directe Persistant (permet à l'admin de naviguer comme visiteur pendant le live) */}
       <NativeBroadcasterModal

@@ -1,134 +1,77 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Zap, 
-  Laptop, 
-  Headphones, 
-  MessageSquare, 
-  Cpu, 
-  Flame, 
-  Shield, 
-  Radio, 
-  ChevronRight, 
-  Sparkles 
+import {
+  Zap,
+  Laptop,
+  Headphones,
+  MessageSquare,
+  Cpu,
+  Flame,
+  Shield,
+  Radio,
+  ChevronRight,
+  Sparkles
 } from 'lucide-react';
 import API from '../services/api';
+import { getImageUrl } from '../utils/imageUrl';
+import { DEFAULT_ENRICHED_SPONSORS, enrichSponsorClient } from '../utils/sponsorEnrichment';
 import '../styles/sponsorsMarquee.css';
 
-const DEFAULT_SPONSORS = [
-  {
-    _id: 'dubby',
-    name: 'DUBBY ENERGY',
-    category: 'Boisson Énergétique Officielle',
-    perk: 'CODE: DWT (-10%)',
-    promoCode: 'DWT',
-    accentColor: '#f59e0b',
-    iconName: 'Zap',
-    websiteUrl: 'https://dubby.gg',
-  },
-  {
-    _id: 'legion',
-    name: 'LENOVO LEGION',
-    category: 'Stations & Laptops RTX Pro',
-    perk: 'STATIONS OFFICIELLES',
-    accentColor: '#38bdf8',
-    iconName: 'Laptop',
-    websiteUrl: 'https://www.lenovo.com/legion',
-  },
-  {
-    _id: 'razer',
-    name: 'RAZER',
-    category: 'Périphériques E-sport Officiels',
-    perk: 'HOMOLOGUÉ TOURNOI',
-    accentColor: '#22c55e',
-    iconName: 'Headphones',
-    websiteUrl: 'https://www.razer.com',
-  },
-  {
-    _id: 'discord',
-    name: 'DISCORD',
-    category: 'Hub Communautaire Officiel',
-    perk: '15,000+ MEMBRES',
-    accentColor: '#818cf8',
-    iconName: 'MessageSquare',
-    websiteUrl: 'https://discord.gg',
-  },
-  {
-    _id: 'logitech',
-    name: 'LOGITECH G',
-    category: 'Partenaire Périphériques Esport',
-    perk: 'LIGHTSPEED WIRELESS',
-    accentColor: '#00e5ff',
-    iconName: 'Cpu',
-    websiteUrl: 'https://www.logitechg.com',
-  },
-  {
-    _id: 'nvidia',
-    name: 'NVIDIA GEFORCE RTX',
-    category: 'Puissance Graphique & Latence',
-    perk: 'REFLEX ULTRA-FAST',
-    accentColor: '#76b900',
-    iconName: 'Flame',
-    websiteUrl: 'https://www.nvidia.com/geforce',
-  },
-  {
-    _id: 'twitch',
-    name: 'TWITCH',
-    category: 'Diffuseur Officiel Compétitions',
-    perk: 'DIFFUSION TOURNOIS',
-    accentColor: '#a855f7',
-    iconName: 'Radio',
-    websiteUrl: 'https://twitch.tv',
-  },
-  {
-    _id: 'darklab',
-    name: 'DARK LAB',
-    category: 'Apparel & Techwear Officiel',
-    perk: 'TEXTILE COMPÉTITION',
-    accentColor: '#cc2222',
-    iconName: 'Shield',
-    websiteUrl: '#shop',
-  },
-];
-
-const renderIcon = (iconName, color = '#00e5ff') => {
+const renderIcon = (iconName, color = '#cc2222') => {
   switch (iconName) {
-    case 'Laptop': return <Laptop size={20} color={color} />;
-    case 'Headphones': return <Headphones size={20} color={color} />;
-    case 'MessageSquare': return <MessageSquare size={20} color={color} />;
-    case 'Cpu': return <Cpu size={20} color={color} />;
-    case 'Flame': return <Flame size={20} color={color} />;
-    case 'Shield': return <Shield size={20} color={color} />;
-    case 'Radio': return <Radio size={20} color={color} />;
+    case 'Laptop':
+      return <Laptop size={20} color={color} />;
+    case 'Headphones':
+      return <Headphones size={20} color={color} />;
+    case 'MessageSquare':
+      return <MessageSquare size={20} color={color} />;
+    case 'Cpu':
+      return <Cpu size={20} color={color} />;
+    case 'Flame':
+      return <Flame size={20} color={color} />;
+    case 'Shield':
+      return <Shield size={20} color={color} />;
+    case 'Radio':
+      return <Radio size={20} color={color} />;
     case 'Zap':
     default:
       return <Zap size={20} color={color} />;
   }
 };
 
-export const SponsorsMarquee = ({ onOpenPartners }) => {
-  const [sponsors, setSponsors] = useState(DEFAULT_SPONSORS);
+export const SponsorsMarquee = ({ onOpenPartners, onSelectSponsor }) => {
+  const [sponsors, setSponsors] = useState(DEFAULT_ENRICHED_SPONSORS);
 
   useEffect(() => {
     API.get('/sponsors?active=true')
       .then((res) => {
-        if (res.data?.sponsors && res.data.sponsors.length > 0) {
-          setSponsors(res.data.sponsors);
+        if (Array.isArray(res.data?.sponsors) && res.data.sponsors.length > 0) {
+          setSponsors(res.data.sponsors.map(enrichSponsorClient));
         }
       })
       .catch(() => {
-        // En cas d'erreur ou d'absence de connexion, conserver la liste par défaut
+        // Conserver la liste enrichie par defaut en cas d'indisponibilite reseau
       });
   }, []);
 
-  // Duplication de la liste pour garantir un defilement infini sans coupure
+  // Duplication de la liste pour un defilement continu sans coupure
   const marqueeItems = [...sponsors, ...sponsors];
 
   const handleCardClick = (sponsor, e) => {
-    e.preventDefault();
-    if (onOpenPartners) {
-      onOpenPartners(sponsor);
-    } else if (sponsor.websiteUrl && sponsor.websiteUrl.startsWith('http')) {
-      window.open(sponsor.websiteUrl, '_blank', 'noopener,noreferrer');
+    if (e) e.preventDefault();
+    const enriched = enrichSponsorClient(sponsor);
+    if (onSelectSponsor) {
+      onSelectSponsor(enriched);
+    } else if (onOpenPartners) {
+      onOpenPartners(enriched);
+    } else if (enriched?.websiteUrl && enriched.websiteUrl.startsWith('http')) {
+      window.open(enriched.websiteUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleKeyActivate = (sponsor, e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleCardClick(sponsor, e);
     }
   };
 
@@ -139,7 +82,7 @@ export const SponsorsMarquee = ({ onOpenPartners }) => {
         <div className="dwt-sponsors-tagline">
           <span className="dwt-sponsors-live-dot" />
           <span className="dwt-sponsors-title">
-            <strong>PARTENAIRES & MARQUES OFFICIELLES</strong> · ILS SOUTIENNENT LA MEUTE
+            <strong>PARTENAIRES & MARQUES OFFICIELLES</strong> · CLIQUEZ SUR UN SPONSOR POUR VOIR SA FICHE DETAILLEE
           </span>
         </div>
 
@@ -147,11 +90,11 @@ export const SponsorsMarquee = ({ onOpenPartners }) => {
           <button
             type="button"
             className="dwt-sponsors-modal-trigger"
-            onClick={() => onOpenPartners()}
-            title="Consulter les réductions et avantages partenaires"
+            onClick={() => onOpenPartners(null)}
+            title="Ouvrir l'espace complet des partenaires et offres"
           >
             <Sparkles size={13} />
-            <span>VOIR LES OFFRES</span>
+            <span>TOUS LES PARTENAIRES</span>
             <ChevronRight size={13} />
           </button>
         )}
@@ -162,23 +105,25 @@ export const SponsorsMarquee = ({ onOpenPartners }) => {
         <div className="dwt-marquee-track">
           {marqueeItems.map((sponsor, index) => {
             const accent = sponsor.accentColor || '#cc2222';
+            const resolvedLogo = sponsor.logoUrl ? getImageUrl(sponsor.logoUrl) : '';
             return (
               <div
                 key={`${sponsor._id || sponsor.name}-${index}`}
                 className="dwt-sponsor-card"
                 style={{
                   '--sponsor-accent': accent,
-                  '--sponsor-glow': `${accent}30`,
+                  '--sponsor-glow': `${accent}30`
                 }}
                 onClick={(e) => handleCardClick(sponsor, e)}
-                title={`${sponsor.name} · ${sponsor.category} (Cliquer pour voir l'offre)`}
+                onKeyDown={(e) => handleKeyActivate(sponsor, e)}
+                title={`${sponsor.name} · Cliquer pour afficher les informations detaillees de ce sponsor`}
                 role="button"
                 tabIndex={0}
               >
                 <div className="dwt-sponsor-icon-wrapper">
-                  {sponsor.logoUrl ? (
+                  {resolvedLogo ? (
                     <img
-                      src={sponsor.logoUrl}
+                      src={resolvedLogo}
                       alt={sponsor.name}
                       className="dwt-sponsor-logo-img"
                       onError={(e) => {
@@ -189,7 +134,13 @@ export const SponsorsMarquee = ({ onOpenPartners }) => {
                       }}
                     />
                   ) : null}
-                  <span style={{ display: sponsor.logoUrl ? 'none' : 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <span
+                    style={{
+                      display: resolvedLogo ? 'none' : 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                  >
                     {renderIcon(sponsor.iconName, accent)}
                   </span>
                 </div>
