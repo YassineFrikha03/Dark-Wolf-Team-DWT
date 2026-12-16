@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 
@@ -40,27 +40,131 @@ const defaultSlides = [
 
 const HeroSlider = ({ onNavigate }) => {
   const [slides, setSlides] = useState(defaultSlides);
-  const [cur, setCur] = useState(0);
-  const dragX = useRef(0);
+  const [trackIdx, setTrackIdx] = useState(0);
+  const [noTransition, setNoTransition] = useState(false);
 
-  // Fetch real slides from MongoDB
+  const trackRef = useRef(null);
+  const dragX = useRef(0);
+  const pendingForwardTargetRef = useRef(null);
+
+  const count = slides.length;
+  const realCur = count > 0 ? trackIdx % count : 0;
+
+  // Duplication de la piste [S0..Sn-1, S0..Sn-1] pour défiler toujours vers la droite en boucle infinie sans jamais revenir en arrière
+  const extendedSlides = count > 1 ? [...slides, ...slides] : slides;
+
+  // Charger les affiches cinématiques actives depuis MongoDB
   useEffect(() => {
     API.get('/slides?active=true')
       .then((res) => {
         if (res.data?.slides && res.data.slides.length > 0) {
+          pendingForwardTargetRef.current = null;
+          setNoTransition(true);
           setSlides(res.data.slides);
+          setTrackIdx(0);
         }
       })
       .catch(() => {});
   }, []);
 
+  // Réactiver la transition CSS fluide juste après un recalage invisible (transition: none)
   useEffect(() => {
-    if (slides.length <= 1) return;
+    if (!noTransition) return;
+
+    if (trackRef.current) {
+      void trackRef.current.offsetWidth;
+    }
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      if (trackRef.current) {
+        void trackRef.current.offsetWidth;
+      }
+      raf2 = requestAnimationFrame(() => {
+        setNoTransition(false);
+        if (pendingForwardTargetRef.current !== null) {
+          const target = pendingForwardTargetRef.current;
+          pendingForwardTargetRef.current = null;
+          setTrackIdx(target);
+        }
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [noTransition]);
+
+  // Recalage invisible de sécurité si l'onglet navigateur était en arrière-plan pendant la fin de transition
+  useEffect(() => {
+    if (count <= 1 || trackIdx < count || noTransition) return;
+    const fallbackTimer = setTimeout(() => {
+      setNoTransition(true);
+      setTrackIdx((prev) => prev % count);
+    }, 920);
+    return () => clearTimeout(fallbackTimer);
+  }, [trackIdx, count, noTransition]);
+
+  // Avancer toujours vers la droite jusqu'à l'affiche cible sans jamais reculer
+  const moveForwardTo = useCallback(
+    (targetLogicalIdx) => {
+      if (count <= 1) return;
+      const normalizedTarget = ((targetLogicalIdx % count) + count) % count;
+
+      setTrackIdx((prevTrackIdx) => {
+        const currentLogical = prevTrackIdx % count;
+        if (normalizedTarget === currentLogical && prevTrackIdx < count) {
+          return prevTrackIdx;
+        }
+
+        if (prevTrackIdx < count) {
+          const nextForwardIdx =
+            normalizedTarget > prevTrackIdx ? normalizedTarget : normalizedTarget + count;
+          return nextForwardIdx;
+        }
+
+        // Si on est déjà sur la moitié clonée en plein glissement, recaler instantanément puis repartir vers la droite
+        const baseIdx = prevTrackIdx % count;
+        const nextForwardIdx =
+          normalizedTarget > baseIdx ? normalizedTarget : normalizedTarget + count;
+        pendingForwardTargetRef.current = nextForwardIdx;
+        setNoTransition(true);
+        return baseIdx;
+      });
+    },
+    [count]
+  );
+
+  const advanceNext = useCallback(() => {
+    if (count <= 1) return;
+    setTrackIdx((prevTrackIdx) => {
+      if (prevTrackIdx < count) {
+        return prevTrackIdx + 1;
+      }
+      const baseIdx = prevTrackIdx % count;
+      pendingForwardTargetRef.current = baseIdx + 1;
+      setNoTransition(true);
+      return baseIdx;
+    });
+  }, [count]);
+
+  // Défilement automatique continu vers la droite (se réinitialise proprement après chaque avancement)
+  useEffect(() => {
+    if (count <= 1 || noTransition) return;
     const timer = setInterval(() => {
-      setCur((prev) => (prev + 1) % slides.length);
+      advanceNext();
     }, 5500);
     return () => clearInterval(timer);
-  }, [slides.length]);
+  }, [count, trackIdx, noTransition, advanceNext]);
+
+  const handleTransitionEnd = (e) => {
+    if (e.target !== e.currentTarget || e.propertyName !== 'transform') return;
+    if (count > 1 && trackIdx >= count) {
+      setNoTransition(true);
+      setTrackIdx((prev) => prev % count);
+    }
+  };
 
   const handleButtonClick = (e, target, text) => {
     e.preventDefault();
@@ -68,7 +172,6 @@ const HeroSlider = ({ onNavigate }) => {
     if (onNavigate) {
       onNavigate(target, text);
     } else {
-      // Smart Fallback if onNavigate is not provided
       const rawTarget = (target || '').trim();
       const rawText = (text || '').toLowerCase().trim();
       if (rawTarget.startsWith('http://') || rawTarget.startsWith('https://')) {
@@ -98,11 +201,8 @@ const HeroSlider = ({ onNavigate }) => {
   const handleMouseUp = (e) => {
     const diff = dragX.current - e.clientX;
     if (Math.abs(diff) > 50) {
-      if (diff > 0) {
-        setCur((prev) => (prev + 1) % slides.length);
-      } else {
-        setCur((prev) => (prev - 1 + slides.length) % slides.length);
-      }
+      // Glissement toujours vers l'affiche suivante à droite sans retour arrière
+      advanceNext();
     }
   };
 
@@ -113,11 +213,7 @@ const HeroSlider = ({ onNavigate }) => {
   const handleTouchEnd = (e) => {
     const diff = dragX.current - e.changedTouches[0].clientX;
     if (Math.abs(diff) > 50) {
-      if (diff > 0) {
-        setCur((prev) => (prev + 1) % slides.length);
-      } else {
-        setCur((prev) => (prev - 1 + slides.length) % slides.length);
-      }
+      advanceNext();
     }
   };
 
@@ -130,7 +226,11 @@ const HeroSlider = ({ onNavigate }) => {
         <>
           {parts.map((part, i) => (
             <React.Fragment key={i}>
-              {i === 1 ? <span style={{ color: 'var(--red-primary, #e60000)' }}>{part.trim()}.</span> : `${part.trim()}.`}
+              {i === 1 ? (
+                <span style={{ color: 'var(--red-primary, #e60000)' }}>{part.trim()}.</span>
+              ) : (
+                `${part.trim()}.`
+              )}
               {i < parts.length - 1 && <br />}
             </React.Fragment>
           ))}
@@ -152,16 +252,26 @@ const HeroSlider = ({ onNavigate }) => {
       ></div>
 
       <div
+        ref={trackRef}
         className="hslides"
         id="hslides"
-        style={{ transform: `translateX(-${cur * 100}%)` }}
+        onTransitionEnd={handleTransitionEnd}
+        style={{
+          transform: `translateX(-${trackIdx * 100}%)`,
+          transition: noTransition ? 'none' : undefined,
+        }}
       >
-        {slides.map((s, idx) => {
+        {extendedSlides.map((s, idx) => {
+          const logicalIdx = count > 0 ? idx % count : idx;
+          const isActiveSlide = logicalIdx === realCur;
           const bgImg = s.backgroundImage || s.posterImage;
           const bgUrl = bgImg ? getImageUrl(bgImg) : '/backgrounds/hero-gaming-bg.jpg';
 
           return (
-            <div key={s._id || s.id || idx} className={`hslide ${idx === cur ? 'act' : ''}`}>
+            <div
+              key={`${s._id || s.id || logicalIdx}-${idx >= count ? 'clone' : 'orig'}`}
+              className={`hslide ${isActiveSlide ? 'act' : ''}`}
+            >
               <div
                 className="hsbg"
                 style={{
@@ -179,9 +289,9 @@ const HeroSlider = ({ onNavigate }) => {
                 <p className="hsub">{s.subtitle || s.sub}</p>
                 <div className="hbtns">
                   {s.btn1Text && (
-                    <button 
+                    <button
                       type="button"
-                      className="bp" 
+                      className="bp"
                       onClick={(e) => handleButtonClick(e, s.btn1Target, s.btn1Text)}
                       onMouseDown={(e) => e.stopPropagation()}
                       onTouchStart={(e) => e.stopPropagation()}
@@ -191,9 +301,9 @@ const HeroSlider = ({ onNavigate }) => {
                     </button>
                   )}
                   {s.btn2Text && (
-                    <button 
+                    <button
                       type="button"
-                      className="bs" 
+                      className="bs"
                       onClick={(e) => handleButtonClick(e, s.btn2Target, s.btn2Text)}
                       onMouseDown={(e) => e.stopPropagation()}
                       onTouchStart={(e) => e.stopPropagation()}
@@ -213,8 +323,8 @@ const HeroSlider = ({ onNavigate }) => {
         {slides.map((_, idx) => (
           <div
             key={idx}
-            className={`hdot ${idx === cur ? 'act' : ''}`}
-            onClick={() => setCur(idx)}
+            className={`hdot ${idx === realCur ? 'act' : ''}`}
+            onClick={() => moveForwardTo(idx)}
           ></div>
         ))}
       </div>

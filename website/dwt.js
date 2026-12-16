@@ -834,43 +834,98 @@ function switchTab(tab) {
         : "Create Account";
 }
 
-// ── HERO SLIDER ──
+// ── HERO SLIDER (CONTINUOUS FORWARD INFINITE LOOP — NO REWIND) ──
 let cur = 0,
+    trackPos = 0,
     autoT,
     dragX = 0;
-function slide(i) {
-    const slides = document.querySelectorAll(".hslide"),
-        dots = document.querySelectorAll(".hdot");
-    slides[cur].classList.remove("act");
-    dots[cur].classList.remove("act");
-    cur = (i + slides.length) % slides.length;
-    slides[cur].classList.add("act");
-    dots[cur].classList.add("act");
-    document.getElementById("hslides").style.transform =
-        `translateX(-${cur * 100}%)`;
+
+(function initInfiniteHeroTrack() {
+    const track = document.getElementById("hslides");
+    if (!track) return;
+    const origSlides = Array.from(track.querySelectorAll(".hslide"));
+    if (origSlides.length > 1) {
+        origSlides.forEach((node) => {
+            const clone = node.cloneNode(true);
+            clone.classList.remove("act");
+            track.appendChild(clone);
+        });
+    }
+    track.addEventListener("transitionend", (e) => {
+        if (e.target !== track || e.propertyName !== "transform") return;
+        const count = document.querySelectorAll(".hdot").length;
+        if (count > 1 && trackPos >= count) {
+            track.style.transition = "none";
+            trackPos = trackPos % count;
+            track.style.transform = `translateX(-${trackPos * 100}%)`;
+            void track.offsetWidth;
+            requestAnimationFrame(() => {
+                track.style.transition = "";
+            });
+        }
+    });
+})();
+
+function slide(targetLogical) {
+    const track = document.getElementById("hslides");
+    const allSlides = document.querySelectorAll(".hslide");
+    const dots = document.querySelectorAll(".hdot");
+    const count = dots.length;
+    if (!track || count <= 1) return;
+
+    const nextLogical = ((targetLogical % count) + count) % count;
+
+    if (trackPos >= count) {
+        track.style.transition = "none";
+        trackPos = trackPos % count;
+        track.style.transform = `translateX(-${trackPos * 100}%)`;
+        void track.offsetWidth;
+        track.style.transition = "";
+    }
+
+    if (nextLogical === trackPos) return;
+    const nextTrackPos = nextLogical > trackPos ? nextLogical : nextLogical + count;
+
+    dots[cur]?.classList.remove("act");
+    cur = nextLogical;
+    dots[cur]?.classList.add("act");
+
+    allSlides.forEach((sl, idx) => {
+        sl.classList.toggle("act", idx % count === cur);
+    });
+
+    trackPos = nextTrackPos;
+    track.style.transform = `translateX(-${trackPos * 100}%)`;
+
     clearInterval(autoT);
     autoT = setInterval(() => slide(cur + 1), 5500);
 }
 autoT = setInterval(() => slide(cur + 1), 5500);
+let isHeroDrag = false;
 const hd = document.getElementById("hdrag");
-hd.addEventListener("mousedown", (e) => {
-    dragX = e.clientX;
-});
-window.addEventListener("mouseup", (e) => {
-    const d = dragX - e.clientX;
-    if (Math.abs(d) > 60) {
-        d > 0 ? slide(cur + 1) : slide(cur - 1);
-    }
-});
-hd.addEventListener("touchstart", (e) => {
-    dragX = e.touches[0].clientX;
-});
-hd.addEventListener("touchend", (e) => {
-    const d = dragX - e.changedTouches[0].clientX;
-    if (Math.abs(d) > 60) {
-        d > 0 ? slide(cur + 1) : slide(cur - 1);
-    }
-});
+if (hd) {
+    hd.addEventListener("mousedown", (e) => {
+        isHeroDrag = true;
+        dragX = e.clientX;
+    });
+    window.addEventListener("mouseup", (e) => {
+        if (!isHeroDrag) return;
+        isHeroDrag = false;
+        const d = dragX - e.clientX;
+        if (Math.abs(d) > 60) {
+            slide(cur + 1);
+        }
+    });
+    hd.addEventListener("touchstart", (e) => {
+        dragX = e.touches[0].clientX;
+    });
+    hd.addEventListener("touchend", (e) => {
+        const d = dragX - e.changedTouches[0].clientX;
+        if (Math.abs(d) > 60) {
+            slide(cur + 1);
+        }
+    });
+}
 
 // ── CAROUSEL SCROLL ──
 function scrollCarousel(id, dir) {
