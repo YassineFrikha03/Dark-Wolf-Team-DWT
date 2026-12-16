@@ -354,7 +354,7 @@ const Navbar = ({
 
         {user ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {user.role === 'admin' ? (
+            {user.role === 'admin' || user.role === 'moderator' ? (
               <button
                 type="button"
                 className="bnav-admin"

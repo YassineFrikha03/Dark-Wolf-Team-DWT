@@ -6,7 +6,7 @@ import API from '../services/api';
 import { Mail, Lock, ArrowRight, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { DiscordIcon, GoogleIcon } from '../components/SocialIcons';
 
-const LoginPage = ({ onOpenRecruitment }) => {
+const LoginPage = ({ onOpenRecruitment, onLoginSuccess }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, setSession } = useAuth();
@@ -42,15 +42,18 @@ const LoginPage = ({ onOpenRecruitment }) => {
         .then((res) => {
           if (res.data.success) {
             setSession(tokenParam, res.data.user);
+            try {
+              sessionStorage.setItem('dwt_intro_seen', 'true');
+            } catch {}
             const providerName = providerParam === 'discord' ? 'Discord' : 'Google';
             setSuccessMsg(`Connexion réussie avec ${providerName} ! Bon retour, ${res.data.user.gamertag}`);
             setTimeout(() => {
-              if (res.data.user.role === 'admin' || res.data.user.role === 'moderator') {
-                window.location.href = '/admin';
+              if (onLoginSuccess) {
+                onLoginSuccess();
               } else {
-                window.location.href = '/espace-joueur';
+                navigate('/', { replace: true });
               }
-            }, 800);
+            }, 600);
           }
         })
         .catch((err) => {
@@ -69,11 +72,14 @@ const LoginPage = ({ onOpenRecruitment }) => {
     setLoading(true);
 
     try {
-      const data = await login(identifier, password);
-      if (data?.user?.role === 'admin' || data?.user?.role === 'moderator') {
-        window.location.href = '/admin';
+      await login(identifier, password);
+      try {
+        sessionStorage.setItem('dwt_intro_seen', 'true');
+      } catch {}
+      if (onLoginSuccess) {
+        onLoginSuccess();
       } else {
-        window.location.href = '/espace-joueur';
+        navigate('/', { replace: true });
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.message || 'Identifiants invalides');
@@ -94,7 +100,7 @@ const LoginPage = ({ onOpenRecruitment }) => {
         <div className="auth-header-center">
           <WolfLogo size={64} style={{ margin: '0 auto' }} />
           <h1 className="auth-main-title">Connexion</h1>
-          <p className="auth-subtitle">Accédez à votre espace membre</p>
+          <p className="auth-subtitle">Connectez-vous à votre compte Dark Wolf Team</p>
         </div>
 
         {successMsg && (

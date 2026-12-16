@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { BroadcastProvider, useBroadcast } from './context/BroadcastContext';
@@ -42,6 +42,7 @@ import CustomizerModal from './customizer/CustomizerModal';
 function AppContent() {
   const { user, loading, logout, updateUser } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [credentialConfirmBanner, setCredentialConfirmBanner] = useState(null);
   const [currentView, setCurrentView] = useState(() => {
     const path = window.location.pathname;
@@ -56,9 +57,18 @@ function AppContent() {
     return 'site';
   });
   const [playerTab, setPlayerTab] = useState('Mon Profil');
-  const [hasSeenIntro, setHasSeenIntro] = useState(false);
+  const [hasSeenIntro, setHasSeenIntro] = useState(() => {
+    try {
+      return sessionStorage.getItem('dwt_intro_seen') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const handleIntroFinish = () => {
+    try {
+      sessionStorage.setItem('dwt_intro_seen', 'true');
+    } catch {}
     setHasSeenIntro(true);
   };
 
@@ -294,7 +304,7 @@ function AppContent() {
       return;
     }
     setCurrentView('admin');
-    window.history.pushState(null, '', '/admin');
+    navigate('/admin');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -313,7 +323,7 @@ function AppContent() {
     }
     setPlayerTab(tab);
     setCurrentView('player');
-    window.history.pushState(null, '', '/espace-joueur');
+    navigate('/espace-joueur');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -324,7 +334,7 @@ function AppContent() {
     setHasSeenIntro(true);
     setShopCategoryFilter(category);
     setCurrentView('shop');
-    window.history.pushState(null, '', '/shop');
+    navigate('/shop');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (category === 'Custom' || category === 'Custom Gear') {
       setIsCustomStudioOpen(true);
@@ -337,7 +347,7 @@ function AppContent() {
     } catch {}
     setHasSeenIntro(true);
     setCurrentView('site');
-    window.history.pushState(null, '', '/');
+    navigate('/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     fetchData(); // refresh data modified in admin or player dashboard
   };
@@ -348,7 +358,7 @@ function AppContent() {
     } catch {}
     setHasSeenIntro(true);
     setCurrentView('recruitment');
-    window.history.pushState(null, '', email ? `/recrutement?email=${encodeURIComponent(email)}` : '/recrutement');
+    navigate(email ? `/recrutement?email=${encodeURIComponent(email)}` : '/recrutement');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -361,7 +371,7 @@ function AppContent() {
     document.body.style.overflow = '';
     setRosterGame(game || 'All');
     setCurrentView('members');
-    window.history.pushState(null, '', '/membres');
+    navigate('/membres');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -875,18 +885,6 @@ function AppContent() {
             onClose={closeProductDetail}
           />
           <MuseumModal isOpen={isMuseumOpen} onClose={closeMuseum} />
-          <AuthModal
-            isOpen={authModal.isOpen}
-            initialTab={authModal.tab}
-            onClose={closeAuth}
-            onSuccess={(loggedUser) => {
-              if (loggedUser?.role === 'admin' || loggedUser?.role === 'moderator') {
-                goToAdmin();
-              } else {
-                goToPlayer('Mon Profil');
-              }
-            }}
-          />
           <WolfChatbot />
         </div>
       )}
@@ -910,7 +908,7 @@ function AppContent() {
             onBackToSite={goToSite}
           />
           <main style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '100px 20px 60px' }}>
-            <LoginPage onOpenRecruitment={goToRecruitment} />
+            <LoginPage onOpenRecruitment={goToRecruitment} onLoginSuccess={goToSite} />
           </main>
           <Footer
             onOpenMuseum={openMuseum}
@@ -1149,21 +1147,6 @@ function AppContent() {
       {/* Museum Archive Modal */}
       <MuseumModal isOpen={isMuseumOpen} onClose={closeMuseum} />
 
-      {/* Auth Modal (Sign In / Register) */}
-      <AuthModal
-        isOpen={authModal.isOpen}
-        initialTab={authModal.tab}
-        onClose={closeAuth}
-        onOpenRecruitment={goToRecruitment}
-        onSuccess={(loggedUser) => {
-          if (loggedUser?.role === 'admin' || loggedUser?.role === 'moderator') {
-            goToAdmin();
-          } else {
-            goToPlayer('Mon Profil');
-          }
-        }}
-      />
-
       {/* Fan Zone Portal Modal */}
       <FanPortalModal
         isOpen={fanPortal.isOpen}
@@ -1188,6 +1171,17 @@ function AppContent() {
       <WolfChatbot />
         </>
       )}
+
+      {/* Auth Modal (Sign In / Register) — redirige toujours vers l'accueil après connexion */}
+      <AuthModal
+        isOpen={authModal.isOpen}
+        initialTab={authModal.tab}
+        onClose={closeAuth}
+        onOpenRecruitment={goToRecruitment}
+        onSuccess={() => {
+          goToSite();
+        }}
+      />
 
       {/* Members / Roster Directory Modal (accessible depuis toutes les vues publiques) */}
       <MembersModal
