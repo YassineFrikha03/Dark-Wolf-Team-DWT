@@ -8,6 +8,7 @@ const Navbar = ({
   onOpenAuth,
   onOpenMuseum,
   onOpenMembers,
+  onOpenMembersPage,
   onToggleCart,
   onOpenFanPortal,
   onOpenPlayer,
@@ -214,6 +215,29 @@ const Navbar = ({
             </svg>
           </button>
           <div className="dd">
+            <a
+              href="/membres"
+              onClick={(e) => {
+                e.preventDefault();
+                if (onOpenMembersPage) onOpenMembersPage('All');
+                else if (onOpenMembers) onOpenMembers('All');
+              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontWeight: '700', color: '#ffffff' }}
+            >
+              <span>Tous les Membres</span>
+              <span style={{
+                fontSize: '9px',
+                background: 'rgba(204,34,34,0.22)',
+                color: '#ff6b6b',
+                border: '1px solid rgba(204,34,34,0.55)',
+                borderRadius: '4px',
+                padding: '1px 5px',
+                fontWeight: '800',
+                letterSpacing: '0.06em'
+              }}>
+                DB
+              </span>
+            </a>
             <a href="#teams" onClick={(e) => { e.preventDefault(); onOpenMembers('All'); }}>
               Our Teams & Rosters
             </a>

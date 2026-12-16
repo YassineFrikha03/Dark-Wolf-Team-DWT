@@ -1,4 +1,5 @@
 const Game = require('../models/Game');
+const { buildUnifiedMembersFromDB, normalizeGameToken } = require('./playerController');
 
 // Initial default games to seed if database is empty
 const defaultGames = [
@@ -109,10 +110,43 @@ const getGames = async (req, res) => {
       games = games.filter(g => g.isActive);
     }
 
+    // Calculer dynamiquement le nombre reel de joueurs/membres par jeu depuis MongoDB
+    const { allMembers } = await buildUnifiedMembersFromDB();
+    const enrichedGames = games.map((gDoc) => {
+      const g = typeof gDoc.toObject === 'function' ? gDoc.toObject() : { ...gDoc };
+      const gTok = normalizeGameToken(g.name);
+
+      let rosterCount = 0;
+      let totalMembersOnGame = 0;
+      allMembers.forEach((m) => {
+        const mGames = Array.isArray(m.gamesPlayed) && m.gamesPlayed.length > 0 ? m.gamesPlayed : [m.game];
+        if (mGames.some((mg) => normalizeGameToken(mg) === gTok)) {
+          totalMembersOnGame += 1;
+          if (m.memberCategory === 'roster' || m.memberCategory === 'staff') {
+            rosterCount += 1;
+          }
+        }
+      });
+
+      const liveMemLabel =
+        rosterCount > 0
+          ? `${rosterCount} Joueur${rosterCount > 1 ? 's' : ''}`
+          : totalMembersOnGame > 0
+            ? `${totalMembersOnGame} Membre${totalMembersOnGame > 1 ? 's' : ''}`
+            : '0 Joueur';
+
+      return {
+        ...g,
+        realPlayersCount: rosterCount,
+        realMembersCount: totalMembersOnGame,
+        mem: liveMemLabel
+      };
+    });
+
     res.status(200).json({
       success: true,
-      count: games.length,
-      games
+      count: enrichedGames.length,
+      games: enrichedGames
     });
   } catch (error) {
     console.error('Erreur getGames :', error.message);
@@ -190,7 +224,7 @@ const createGame = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: 'Jeu créé avec succès 🐺🎮',
+      message: 'Jeu créé avec succès',
       game
     });
   } catch (error) {

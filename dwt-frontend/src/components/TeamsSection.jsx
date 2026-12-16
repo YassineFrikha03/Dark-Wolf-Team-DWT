@@ -1,71 +1,50 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Users } from 'lucide-react';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 
-const defaultGames = [
-  { name: 'Valorant', mem: '6 Players', color: '#ff4655', posterImage: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80', logo: 'VAL' },
-  { name: 'FC 25', mem: '4 Players', color: '#00d4aa', posterImage: 'https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=800&q=80', logo: 'FC25' },
-  { name: 'Call of Duty', mem: '5 Players', color: '#ff8800', posterImage: 'https://images.unsplash.com/photo-1538481199705-c710c4e965fc?auto=format&fit=crop&w=800&q=80', logo: 'COD' },
-  { name: 'PUBG Mobile', mem: '4 Players', color: '#f5d842', posterImage: 'https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=800&q=80', logo: 'PUBG' },
-  { name: 'Fortnite', mem: '3 Players', color: '#00b4ff', posterImage: 'https://images.unsplash.com/photo-1560253023-3ec5d502959f?auto=format&fit=crop&w=800&q=80', logo: 'FN' },
-  { name: 'Rocket League', mem: '3 Players', color: '#ff6b35', posterImage: 'https://images.unsplash.com/photo-1511919884226-fd3cad34687c?auto=format&fit=crop&w=800&q=80', logo: 'RL' },
-  { name: 'EA Sports FC', mem: '4 Players', color: '#6bff6b', posterImage: 'https://images.unsplash.com/photo-1508098682722-e99c43a406b2?auto=format&fit=crop&w=800&q=80', logo: 'EASF' },
-  { name: 'League of Legends', mem: '5 Players', color: '#c89b3c', posterImage: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=800&q=80', logo: 'LOL' },
-];
-
-const TeamsSection = ({ onOpenRoster }) => {
+const TeamsSection = ({ onOpenRoster, onOpenAllMembersPage }) => {
   const ggridRef = useRef(null);
-  const [games, setGames] = useState(defaultGames);
-  const [counts, setCounts] = useState({ players: 0, games: 0, tournaments: 0, years: 0 });
+  const [games, setGames] = useState([]);
+  const [dbStats, setDbStats] = useState({
+    totalMembers: 0,
+    rosterPlayers: 0,
+    gamesCount: 0,
+    achievementsAndMatches: 0
+  });
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
-  // Charger les jeux depuis l'API MongoDB
   useEffect(() => {
-    const fetchGames = async () => {
+    const fetchLiveTeamsAndCounts = async () => {
       try {
-        const res = await API.get('/games?active=true');
-        if (res.data?.games && res.data.games.length > 0) {
-          setGames(res.data.games);
+        const [gamesRes, memRes, statsRes] = await Promise.all([
+          API.get('/games?active=true').catch(() => ({ data: { games: [] } })),
+          API.get('/players/members').catch(() => ({ data: null })),
+          API.get('/stats/overview').catch(() => ({ data: null }))
+        ]);
+
+        const liveGames = Array.isArray(gamesRes.data?.games) ? gamesRes.data.games : [];
+        if (liveGames.length > 0) {
+          setGames(liveGames);
         }
+
+        const memSummary = memRes.data?.summary || {};
+        const ovStats = statsRes.data?.stats || {};
+
+        setDbStats({
+          totalMembers: Number(memSummary.totalMembers || ovStats.communityMembersCount || 0),
+          rosterPlayers: Number(memSummary.rosterPlayersCount || ovStats.totalPlayers || 0),
+          gamesCount: Number(liveGames.length || memSummary.gamesCount || ovStats.gamesCount || 0),
+          achievementsAndMatches:
+            Number(ovStats.achievementsCount || 0) + Number(ovStats.totalMatchesPlayed || 0)
+        });
       } catch (err) {
-        console.warn('Utilisation des jeux de repli:', err.message);
+        console.warn('Erreur synchronisation donnees equipes MongoDB :', err.message);
       }
     };
-    fetchGames();
+
+    fetchLiveTeamsAndCounts();
   }, []);
-
-  useEffect(() => {
-    let started = false;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !started) {
-          started = true;
-          const duration = 1200;
-          const steps = 30;
-          const interval = duration / steps;
-          let step = 0;
-
-          const timer = setInterval(() => {
-            step++;
-            const progress = step / steps;
-            setCounts({
-              players: Math.min(24, Math.floor(progress * 24)),
-              games: Math.min(games.length || 8, Math.floor(progress * (games.length || 8))),
-              tournaments: Math.min(38, Math.floor(progress * 38)),
-              years: Math.min(5, Math.floor(progress * 5)),
-            });
-            if (step >= steps) clearInterval(timer);
-          }, interval);
-        }
-      },
-      { threshold: 0.3 }
-    );
-
-    const sectionEl = document.querySelector('#teams');
-    if (sectionEl) observer.observe(sectionEl);
-
-    return () => observer.disconnect();
-  }, [games.length]);
 
   const scrollGames = (dir) => {
     if (!ggridRef.current) return;
@@ -79,50 +58,80 @@ const TeamsSection = ({ onOpenRoster }) => {
     <section id="teams" style={{ padding: '100px 60px', background: 'var(--dark1)' }}>
       <div className="tintro">
         <div className="rvl vis">
-          <div className="slbl">Our Roster</div>
-          <h2 className="stitle">DWT<br />Teams</h2>
+          <div className="slbl">Effectif & Communaute en Direct</div>
+          <h2 className="stitle">
+            DWT
+            <br />
+            Teams & Membres
+          </h2>
           <p
             style={{
               marginTop: '14px',
-              marginBottom: '20px',
+              marginBottom: '18px',
               fontSize: '14px',
               color: 'var(--silver)',
-              lineHeight: 1.6,
+              lineHeight: 1.6
             }}
           >
-            Built from the best. Competing at the highest level. Dark Wolf Team
-            — we don't just play games. We own them.
+            Tous nos rosters officiels, membres du staff et membres de la meute sont synchronises en temps reel avec la base de donnees Dark Wolf Team.
           </p>
-          <p style={{ fontSize: '13px', color: 'var(--gray3)', lineHeight: 1.7 }}>
-            Every player hand-selected. Every strategy forged in competition.
-            From Valorant to FC25 to Call of Duty — DWT fields elite squads
-            across the biggest stages in esports.
-          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '16px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenAllMembersPage) {
+                  onOpenAllMembersPage('All');
+                } else if (onOpenRoster) {
+                  onOpenRoster('All');
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '11px 20px',
+                background: 'var(--red, #cc2222)',
+                border: '1px solid #e02e2e',
+                borderRadius: '5px',
+                color: '#ffffff',
+                fontFamily: 'Rajdhani, sans-serif',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                letterSpacing: '0.14em',
+                textTransform: 'uppercase',
+                cursor: 'pointer'
+              }}
+            >
+              <Users size={16} />
+              <span>Voir Tous les Membres ({dbStats.totalMembers})</span>
+            </button>
+          </div>
         </div>
 
         <div className="tstats rvr vis">
           <div className="sblock">
-            <div className="snum">{counts.players}+</div>
-            <div className="slb">Active Players</div>
+            <div className="snum">{dbStats.totalMembers}</div>
+            <div className="slb">Membres Inscrits</div>
           </div>
           <div className="sblock">
-            <div className="snum">{counts.games || games.length}</div>
-            <div className="slb">Game Titles</div>
+            <div className="snum">{dbStats.rosterPlayers}</div>
+            <div className="slb">Joueurs Roster</div>
           </div>
           <div className="sblock">
-            <div className="snum">{counts.tournaments}+</div>
-            <div className="slb">Tournaments Won</div>
+            <div className="snum">{dbStats.gamesCount}</div>
+            <div className="slb">Divisions Actives</div>
           </div>
           <div className="sblock">
-            <div className="snum">{counts.years}</div>
-            <div className="slb">Years Competing</div>
+            <div className="snum">{dbStats.achievementsAndMatches}</div>
+            <div className="slb">Matchs & Trophees</div>
           </div>
         </div>
       </div>
 
       <div className="rv vis" style={{ marginBottom: '16px' }}>
         <div className="slbl">
-          Hover to Reveal · Scroll to See All · Click to See Roster
+          Cliquez sur une division pour filtrer ses joueurs et membres enregistres en base
         </div>
       </div>
 
@@ -137,17 +146,17 @@ const TeamsSection = ({ onOpenRoster }) => {
           {games.map((g, idx) => {
             const isHov = hoveredIdx === idx;
             const posterUrl = g.posterImage ? getImageUrl(g.posterImage) : null;
-            
+
             const bgStyle = {
               background: posterUrl
                 ? `url(${posterUrl})`
-                : (g.bg || `linear-gradient(135deg, ${g.color || '#ff4655'}33, #0a0a0a)`),
+                : g.bg || `linear-gradient(135deg, ${g.color || '#ff4655'}33, #0a0a0a)`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               backgroundRepeat: 'no-repeat',
               filter: isHov ? 'grayscale(0%) brightness(0.85) contrast(1.15)' : 'grayscale(30%) brightness(0.60)',
               transform: isHov ? 'scale(1.08)' : 'scale(1)',
-              transition: 'all 0.4s cubic-bezier(0.16, 1, 0.3, 1)',
+              transition: 'all 0.4s cubic-bezier(0.16, 1, 0.3, 1)'
             };
 
             return (
@@ -178,7 +187,7 @@ const TeamsSection = ({ onOpenRoster }) => {
                 <div
                   className="glogomark"
                   style={{
-                    color: isHov ? (g.color || '#fff') : 'rgba(255,255,255,0.4)',
+                    color: isHov ? g.color || '#fff' : 'rgba(255,255,255,0.4)',
                     transition: 'color 0.3s'
                   }}
                 >
@@ -195,12 +204,12 @@ const TeamsSection = ({ onOpenRoster }) => {
                 <button
                   className="ghbtn"
                   style={{
-                    background: isHov ? (g.color || 'var(--red-primary)') : 'var(--white)',
+                    background: isHov ? g.color || 'var(--red-primary)' : 'var(--white)',
                     color: isHov ? '#fff' : 'var(--black)',
-                    borderColor: isHov ? (g.color || 'var(--red-primary)') : 'var(--white)'
+                    borderColor: isHov ? g.color || 'var(--red-primary)' : 'var(--white)'
                   }}
                 >
-                  View Team →
+                  Voir les Membres
                 </button>
               </div>
             );

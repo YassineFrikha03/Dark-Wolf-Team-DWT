@@ -2815,7 +2815,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                           <img
-                            src={player.avatar || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=400&q=80'}
+                            src={getImageUrl(player.avatar) || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=400&q=80'}
                             alt={player.gamertag}
                             style={{ width: '56px', height: '56px', borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.1)' }}
                           />
@@ -2827,7 +2827,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                               {player.role || 'Joueur Compétitif'}
                             </div>
                             <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
-                              Rang : <strong style={{ color: '#cbd5e1' }}>{player.rank || 'Compétiteur'}</strong>
+                              Rang : <strong style={{ color: '#cbd5e1' }}>{player.rank || player.wolfRank || 'Compétiteur'}</strong>
                             </div>
                           </div>
                         </div>
@@ -2841,15 +2841,17 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                           </div>
                           <div>
                             <span style={{ color: '#64748b' }}>Nationalité : </span>
-                            <span style={{ color: '#fff', fontWeight: '700' }}>{player.nationality || 'FR'}</span>
+                            <span style={{ color: '#fff', fontWeight: '700' }}>{player.nationality || 'TN'}</span>
                           </div>
                           <div>
-                            <span style={{ color: '#64748b' }}>Winrate : </span>
-                            <span style={{ color: '#38bdf8', fontWeight: '700' }}>{player.stats?.winRate || '65%'}</span>
+                            <span style={{ color: '#64748b' }}>{player.stats?.winRate ? 'Winrate : ' : 'Grade Meute : '}</span>
+                            <span style={{ color: '#38bdf8', fontWeight: '700' }}>{player.stats?.winRate || player.wolfRank || 'Membre'}</span>
                           </div>
                           <div>
-                            <span style={{ color: '#64748b' }}>KDA : </span>
-                            <span style={{ color: '#c084fc', fontWeight: '700' }}>{player.stats?.kda || '1.45'}</span>
+                            <span style={{ color: '#64748b' }}>{player.stats?.kda ? 'KDA : ' : 'Points / Matchs : '}</span>
+                            <span style={{ color: '#c084fc', fontWeight: '700' }}>
+                              {player.stats?.kda || `${Number(player.wolfPoints || 0)} pts (${Number(player.gamesPlayed || 0)} M)`}
+                            </span>
                           </div>
                         </div>
 

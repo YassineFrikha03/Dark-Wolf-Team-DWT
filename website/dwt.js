@@ -139,7 +139,7 @@ const museumItems = [
     },
 ];
 
-const games = [
+let games = [
     {
         name: "Valorant",
         mem: "6 Players",
@@ -191,7 +191,7 @@ const games = [
     },
 ];
 
-const members = [
+let members = [
     {
         name: "ShadowFang",
         role: "IGL / Rifler",
@@ -576,16 +576,108 @@ function renderMatches() {
         .join("");
 }
 
-// ── MEMBERS MODAL ──
+// ── MEMBERS MODAL (CONNECTED TO MONGODB API) ──
+const DWT_API_BASE = "http://localhost:5000";
 let activeGame = "All";
-function openMembersModal(game) {
+let membersLoadedFromDB = false;
+
+function resolveDwtImageUrl(rawPath) {
+    if (!rawPath) return "";
+    if (rawPath.startsWith("http://") || rawPath.startsWith("https://") || rawPath.startsWith("data:")) {
+        return rawPath;
+    }
+    return `${DWT_API_BASE}${rawPath.startsWith("/") ? "" : "/"}${rawPath}`;
+}
+
+function normalizeStaticGameToken(g) {
+    const clean = String(g || "").trim().toLowerCase();
+    if (!clean) return "";
+    if (clean.includes("efootball") || clean.includes("pes")) return "efootball";
+    if (clean.includes("fc 2") || clean.includes("ea sports fc") || clean.includes("fifa") || clean === "fc") {
+        return "easportsfc";
+    }
+    if (clean.includes("call of duty") || clean === "cod") return "callofduty";
+    if (clean.includes("pubg")) return "pubgmobile";
+    if (clean.includes("league of legends") || clean === "lol") return "leagueoflegends";
+    return clean.replace(/[^a-z0-9]/g, "");
+}
+
+async function syncMembersAndGamesFromDB() {
+    try {
+        const [memResp, gamesResp] = await Promise.all([
+            fetch(`${DWT_API_BASE}/api/players/members`),
+            fetch(`${DWT_API_BASE}/api/games?active=true`).catch(() => null),
+        ]);
+
+        if (gamesResp && gamesResp.ok) {
+            const gJson = await gamesResp.json();
+            if (Array.isArray(gJson.games) && gJson.games.length > 0) {
+                games = gJson.games.map((g) => ({
+                    name: g.name,
+                    mem: g.mem || `${g.realMembersCount || 0} Membres`,
+                    color: g.color || "#cc2222",
+                    bg: g.bg || "linear-gradient(135deg,#1a0a0e,#0a0a0a)",
+                    logo: g.logo || String(g.name || "DWT").slice(0, 4).toUpperCase(),
+                }));
+                renderGames();
+            }
+        }
+
+        if (memResp && memResp.ok) {
+            const mJson = await memResp.json();
+            if (Array.isArray(mJson.members) && mJson.members.length > 0) {
+                members = mJson.members.map((m, idx) => ({
+                    name: m.gamertag || m.realName || "Membre DWT",
+                    role: m.role || (m.memberCategory === "staff" ? "Staff & Direction" : "Membre Meute"),
+                    game: m.game || "Communaute DWT",
+                    categoryLabel:
+                        m.memberCategory === "staff"
+                            ? "Staff"
+                            : m.memberCategory === "roster"
+                              ? "Officiel"
+                              : "Meute",
+                    kd:
+                        m.stats && m.stats.kda
+                            ? `KDA ${m.stats.kda}`
+                            : m.performance && m.performance.avgRating
+                              ? `Note ${m.performance.avgRating}/10`
+                              : `${m.wolfPoints || 0} PTS`,
+                    rating: m.rank || m.wolfRank || "Membre",
+                    avatar: resolveDwtImageUrl(m.avatar),
+                    bg: m.bgGradient || (idx % 2 === 0 ? "linear-gradient(160deg,#1a0a0e,#080808)" : "linear-gradient(160deg,#141418,#080808)"),
+                }));
+                membersLoadedFromDB = true;
+            }
+        }
+    } catch (err) {
+        // Offline fallback keeps initial array
+    }
+}
+
+async function openMembersModal(game) {
     activeGame = game || "All";
-    // build tabs
-    const allGames = ["All", ...new Set(members.map((m) => m.game))];
+    await syncMembersAndGamesFromDB();
+    const seen = new Set();
+    const allGames = ["All"];
+    games.forEach((g) => {
+        const tok = normalizeStaticGameToken(g.name);
+        if (tok && !seen.has(tok)) {
+            seen.add(tok);
+            allGames.push(g.name);
+        }
+    });
+    members.forEach((m) => {
+        const tok = normalizeStaticGameToken(m.game);
+        if (tok && !seen.has(tok)) {
+            seen.add(tok);
+            allGames.push(m.game);
+        }
+    });
+
     document.getElementById("memtabs").innerHTML = allGames
         .map(
             (g) =>
-                `<button class="memtabBtn${activeGame === g ? " act" : ""}" onclick="filterMembers('${g}')">${g}</button>`,
+                `<button class="memtabBtn${activeGame === g ? " act" : ""}" onclick="filterMembers('${g.replace(/'/g, "\\'")}')">${g}</button>`,
         )
         .join("");
     filterMembers(activeGame);
@@ -594,15 +686,26 @@ function openMembersModal(game) {
 }
 function filterMembers(game) {
     activeGame = game;
+    const targetTok = normalizeStaticGameToken(game);
     document.querySelectorAll(".memtabBtn").forEach((b) => {
         b.classList.toggle("act", b.textContent === game);
     });
     const filtered =
-        game === "All" ? members : members.filter((m) => m.game === game);
+        game === "All"
+            ? members
+            : members.filter((m) => normalizeStaticGameToken(m.game) === targetTok);
     document.getElementById("memgrid").innerHTML = filtered
         .map(
             (m) =>
-                `<div class="memcard"><div class="memimg" style="background:${m.bg}"></div><div class="meminfo"><div class="memname">${m.name}</div><div class="memrole">${m.role}</div><div class="memgame">${m.game}</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--silver)">${m.kd}</div><div style="color:var(--wolf);font-size:11px">${m.rating}</div></div></div></div>`,
+                `<div class="memcard"><div class="memimg" style="background:${m.bg};position:relative;overflow:hidden">${
+                    m.avatar
+                        ? `<img src="${m.avatar}" alt="${m.name}" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">`
+                        : ""
+                }${
+                    m.categoryLabel
+                        ? `<span style="position:absolute;top:8px;left:8px;background:rgba(12,12,12,0.85);border:1px solid rgba(204,34,34,0.6);color:#f0f0f0;font-size:9px;font-weight:700;padding:2px 7px;border-radius:4px;text-transform:uppercase;letter-spacing:0.08em">${m.categoryLabel}</span>`
+                        : ""
+                }</div><div class="meminfo"><div class="memname">${m.name}</div><div class="memrole">${m.role}</div><div class="memgame">${m.game}</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><div style="font-family:'Orbitron',monospace;font-size:10px;color:var(--silver)">${m.kd}</div><div style="color:var(--wolf);font-size:11px;font-weight:700">${m.rating}</div></div></div></div>`,
         )
         .join("");
 }
@@ -1043,6 +1146,7 @@ document.addEventListener("keydown", (e) => {
 // ── INIT ──
 renderProducts();
 renderGames();
+syncMembersAndGamesFromDB();
 renderMatches();
 renderYT();
 renderSocials();

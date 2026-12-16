@@ -36,6 +36,7 @@ const socials = [
 const Footer = ({
   onOpenMuseum,
   onOpenMembers,
+  onOpenMembersPage,
   onOpenPlayer,
   onOpenAchievements,
   onOpenPartners,
@@ -144,6 +145,19 @@ const Footer = ({
         <div>
           <div className="fctitle">DWT Teams</div>
           <ul className="flinks">
+            <li>
+              <a
+                href="/membres"
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (onOpenMembersPage) onOpenMembersPage('All');
+                  else if (onOpenMembers) onOpenMembers('All');
+                }}
+                style={{ color: '#ffffff', fontWeight: '700' }}
+              >
+                Tous les Membres
+              </a>
+            </li>
             <li><a href="#teams" onClick={(e) => { e.preventDefault(); onOpenMembers('All'); }}>Our Teams</a></li>
             <li><a href="#news" onClick={(e) => { e.preventDefault(); scrollTo('#news'); }}>Matches & Live</a></li>
             <li>

@@ -51,6 +51,7 @@ function AppContent() {
     if (path === '/login') return 'login';
     if (path === '/forgot-password' || path === '/reset-password') return 'forgot-password';
     if (path === '/recrutement' || path === '/candidature' || hash === '#recrutement') return 'recruitment';
+    if (path === '/membres' || path === '/members' || hash === '#membres' || hash === '#members') return 'members';
     if (path === '/shop' || path === '/boutique' || hash === '#shop-page' || path === '/custom' || path === '/studio') return 'shop';
     return 'site';
   });
@@ -237,6 +238,12 @@ function AppContent() {
       } catch {}
       setHasSeenIntro(true);
       setCurrentView('recruitment');
+    } else if (path === '/membres' || path === '/members' || hash === '#membres' || hash === '#members') {
+      try {
+        sessionStorage.setItem('dwt_intro_seen', 'true');
+      } catch {}
+      setHasSeenIntro(true);
+      setCurrentView('members');
     } else if (path === '/custom' || path === '/studio') {
       try {
         sessionStorage.setItem('dwt_intro_seen', 'true');
@@ -342,6 +349,19 @@ function AppContent() {
     setHasSeenIntro(true);
     setCurrentView('recruitment');
     window.history.pushState(null, '', email ? `/recrutement?email=${encodeURIComponent(email)}` : '/recrutement');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goToMembersPage = (game = 'All') => {
+    try {
+      sessionStorage.setItem('dwt_intro_seen', 'true');
+    } catch {}
+    setHasSeenIntro(true);
+    setIsMembersOpen(false);
+    document.body.style.overflow = '';
+    setRosterGame(game || 'All');
+    setCurrentView('members');
+    window.history.pushState(null, '', '/membres');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -581,7 +601,19 @@ function AppContent() {
       return;
     }
 
-    // 11. Équipes / Rosters (Meet the Pack)
+    // 11. Équipes / Rosters / Tous les Membres (Meet the Pack)
+    if (
+      tLower === '#membres' ||
+      tLower === '/membres' ||
+      tLower === '#members' ||
+      tLower === '/members' ||
+      txtLower.includes('tous les membres') ||
+      txtLower.includes('annuaire')
+    ) {
+      goToMembersPage('All');
+      return;
+    }
+
     if (
       tLower === '#teams' || 
       tLower === '/equipe' || 
@@ -797,6 +829,7 @@ function AppContent() {
             onOpenAuth={openAuth}
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onToggleCart={() => setIsCartOpen(!isCartOpen)}
             onOpenFanPortal={openFanPortal}
             onOpenPlayer={goToPlayer}
@@ -821,6 +854,7 @@ function AppContent() {
           <Footer
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
             onOpenPartners={() => openPartnersModal(null)}
@@ -863,6 +897,7 @@ function AppContent() {
             onOpenAuth={openAuth}
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onToggleCart={() => setIsCartOpen(!isCartOpen)}
             onOpenFanPortal={openFanPortal}
             onOpenPlayer={goToPlayer}
@@ -880,6 +915,7 @@ function AppContent() {
           <Footer
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
             onOpenPartners={() => openPartnersModal(null)}
@@ -898,6 +934,7 @@ function AppContent() {
             onOpenAuth={openAuth}
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onToggleCart={() => setIsCartOpen(!isCartOpen)}
             onOpenFanPortal={openFanPortal}
             onOpenPlayer={goToPlayer}
@@ -915,6 +952,7 @@ function AppContent() {
           <Footer
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
             onOpenPartners={() => openPartnersModal(null)}
@@ -933,6 +971,7 @@ function AppContent() {
             onOpenAuth={openAuth}
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onToggleCart={() => setIsCartOpen(!isCartOpen)}
             onOpenFanPortal={openFanPortal}
             onOpenPlayer={goToPlayer}
@@ -950,6 +989,7 @@ function AppContent() {
           <Footer
             onOpenMuseum={openMuseum}
             onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
             onOpenPlayer={goToPlayer}
             onOpenAchievements={() => setIsAchievementsOpen(true)}
             onOpenPartners={() => openPartnersModal(null)}
@@ -962,6 +1002,53 @@ function AppContent() {
         </div>
       )}
 
+      {currentView === 'members' && (
+        <div style={{ minHeight: '100vh', background: 'var(--black)', display: 'flex', flexDirection: 'column' }}>
+          <Navbar
+            onOpenAuth={openAuth}
+            onOpenMuseum={openMuseum}
+            onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
+            onToggleCart={() => setIsCartOpen(!isCartOpen)}
+            onOpenFanPortal={openFanPortal}
+            onOpenPlayer={goToPlayer}
+            onOpenAdmin={goToAdmin}
+            onOpenAchievements={() => setIsAchievementsOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
+            onSelectShopCategory={handleSelectShopCategory}
+            onOpenShop={goToShop}
+            onOpenCustomStudio={handleOpenCustomStudio}
+            onBackToSite={goToSite}
+          />
+          <main style={{ flex: 1, paddingTop: '80px' }}>
+            <MembersModal
+              isFullPage={true}
+              selectedGame={rosterGame}
+              onClose={goToSite}
+            />
+          </main>
+          <Footer
+            onOpenMuseum={openMuseum}
+            onOpenMembers={openMembers}
+            onOpenMembersPage={goToMembersPage}
+            onOpenPlayer={goToPlayer}
+            onOpenAchievements={() => setIsAchievementsOpen(true)}
+            onOpenPartners={() => openPartnersModal(null)}
+            onOpenLegal={(tab) => setLegalModal({ isOpen: true, tab: tab || 'privacy' })}
+            onSelectShopCategory={handleSelectShopCategory}
+            onOpenShop={goToShop}
+            onOpenCustomStudio={handleOpenCustomStudio}
+            onBackToSite={goToSite}
+          />
+          <OrderPanel
+            isOpen={isCartOpen}
+            onClose={() => setIsCartOpen(false)}
+            onOpenAuth={openAuth}
+          />
+          <WolfChatbot />
+        </div>
+      )}
+
       {currentView === 'site' && (
         <>
           {/* Header */}
@@ -969,6 +1056,7 @@ function AppContent() {
         onOpenAuth={openAuth}
         onOpenMuseum={openMuseum}
         onOpenMembers={openMembers}
+        onOpenMembersPage={goToMembersPage}
         onToggleCart={() => setIsCartOpen(!isCartOpen)}
         onOpenFanPortal={openFanPortal}
         onOpenPlayer={goToPlayer}
@@ -1009,7 +1097,10 @@ function AppContent() {
         />
 
         {/* DWT Teams & Rosters */}
-        <TeamsSection onOpenRoster={openMembers} />
+        <TeamsSection
+          onOpenRoster={openMembers}
+          onOpenAllMembersPage={goToMembersPage}
+        />
 
         {/* Media / YouTube / Trailers / Ads */}
         <MediaSection onNavigate={handleHeroNavigate} />
@@ -1031,6 +1122,7 @@ function AppContent() {
       <Footer
         onOpenMuseum={openMuseum}
         onOpenMembers={openMembers}
+        onOpenMembersPage={goToMembersPage}
         onOpenPlayer={goToPlayer}
         onOpenAchievements={() => setIsAchievementsOpen(true)}
         onOpenPartners={() => openPartnersModal(null)}
@@ -1056,14 +1148,6 @@ function AppContent() {
 
       {/* Museum Archive Modal */}
       <MuseumModal isOpen={isMuseumOpen} onClose={closeMuseum} />
-
-      {/* Members / Roster Modal */}
-      <MembersModal
-        isOpen={isMembersOpen}
-        onClose={closeMembers}
-        selectedGame={rosterGame}
-        players={players}
-      />
 
       {/* Auth Modal (Sign In / Register) */}
       <AuthModal
@@ -1104,6 +1188,14 @@ function AppContent() {
       <WolfChatbot />
         </>
       )}
+
+      {/* Members / Roster Directory Modal (accessible depuis toutes les vues publiques) */}
+      <MembersModal
+        isOpen={isMembersOpen}
+        onClose={closeMembers}
+        onOpenFullPage={() => goToMembersPage(rosterGame)}
+        selectedGame={rosterGame}
+      />
 
       {/* Partners & Selected Sponsor Detail Modal (accessible depuis toutes les vues publiques) */}
       <PartnersModal
