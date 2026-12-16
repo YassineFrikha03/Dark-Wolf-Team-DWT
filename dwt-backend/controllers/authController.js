@@ -24,6 +24,23 @@ const generateToken = (id) => {
   });
 };
 
+const splitRealNameParts = (rawRealName = '', gamertag = '') => {
+  const cleanFull = String(rawRealName || '').trim().replace(/\s+/g, ' ');
+  const cleanTag = String(gamertag || '').trim().toLowerCase();
+  if (!cleanFull || (cleanTag && cleanFull.toLowerCase() === cleanTag)) {
+    return { firstName: '', lastName: '', realName: '' };
+  }
+  const parts = cleanFull.split(' ');
+  if (parts.length === 1) {
+    return { firstName: parts[0], lastName: '', realName: cleanFull };
+  }
+  return {
+    firstName: parts[0],
+    lastName: parts.slice(1).join(' '),
+    realName: cleanFull
+  };
+};
+
 // @desc    Inscription d'un nouvel utilisateur
 // @route   POST /api/auth/register
 // @access  Public
@@ -102,11 +119,16 @@ const register = async (req, res, next) => {
     }
 
     // Creer le compte
+    const appNameParts = splitRealNameParts(req.body.realName || acceptedApp.realName || '', finalGamertag);
     const user = await User.create({
       gamertag: finalGamertag,
       email: cleanEmail,
       password: generatedPassword,
       role: 'player',
+      firstName: String(req.body.firstName || appNameParts.firstName || '').trim(),
+      lastName: String(req.body.lastName || appNameParts.lastName || '').trim(),
+      realName: appNameParts.realName,
+      phone: String(req.body.phone || acceptedApp.phone || '').trim(),
       discordTag: acceptedApp.discordTag || '',
       favoriteGame: acceptedApp.game || 'Valorant',
       acceptedTeamRulesAt: acceptedApp.acceptedRulesAt || new Date()
@@ -183,11 +205,16 @@ const login = async (req, res, next) => {
           finalGamertag = `${acceptedApp.gamertag.trim()}_${suffix}`;
         }
 
+        const loginAppParts = splitRealNameParts(acceptedApp.realName || '', finalGamertag);
         user = await User.create({
           gamertag: finalGamertag,
           email: acceptedApp.email.toLowerCase().trim(),
           password: cleanPassword,
           role: 'player',
+          firstName: loginAppParts.firstName,
+          lastName: loginAppParts.lastName,
+          realName: loginAppParts.realName,
+          phone: acceptedApp.phone || '',
           discordTag: acceptedApp.discordTag || '',
           favoriteGame: acceptedApp.game || 'Valorant',
           bio: `Joueur officiel Dark Wolf Team sur ${acceptedApp.game}.`
@@ -287,9 +314,12 @@ const login = async (req, res, next) => {
         discordTag: user.discordTag,
         favoriteGame: user.favoriteGame,
         socialLinks: user.socialLinks,
-        realName: user.realName,
+        firstName: user.firstName || splitRealNameParts(user.realName, user.gamertag).firstName,
+        lastName: user.lastName || splitRealNameParts(user.realName, user.gamertag).lastName,
+        realName: splitRealNameParts(user.realName, user.gamertag).realName,
         nationality: user.nationality,
-        phone: user.phone,
+        phone: user.phone || '',
+        shippingAddress: user.shippingAddress || {},
         inGameRole: user.inGameRole,
         gamesPlayed: user.gamesPlayed || [],
         gameNicknames: user.gameNicknames || {},
@@ -318,6 +348,10 @@ const getMe = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
     }
     const userObj = user.toObject();
+    const parsedName = splitRealNameParts(userObj.realName, userObj.gamertag);
+    if (!userObj.firstName && parsedName.firstName) userObj.firstName = parsedName.firstName;
+    if (!userObj.lastName && parsedName.lastName) userObj.lastName = parsedName.lastName;
+    if (userObj.realName && !parsedName.realName) userObj.realName = '';
     userObj.nicknameStatus = getUnifiedNicknameStatus(userObj);
     res.status(200).json({
       success: true,
@@ -340,9 +374,12 @@ const updateProfile = async (req, res, next) => {
       discordTag,
       favoriteGame,
       socialLinks,
+      firstName,
+      lastName,
       realName,
       nationality,
       phone,
+      shippingAddress,
       inGameRole,
       gamesPlayed,
       gameNicknames,
@@ -424,9 +461,50 @@ const updateProfile = async (req, res, next) => {
 
     if (bio !== undefined) user.bio = String(bio);
     if (avatar !== undefined) user.avatar = String(avatar).trim();
-    if (realName !== undefined) user.realName = String(realName).trim();
+
+    if (firstName !== undefined || lastName !== undefined || realName !== undefined) {
+      const inFirst = firstName !== undefined ? String(firstName || '').trim() : '';
+      const inLast = lastName !== undefined ? String(lastName || '').trim() : '';
+      let composedRealName = '';
+      if (firstName !== undefined || lastName !== undefined) {
+        const finalFirst = firstName !== undefined ? inFirst : (user.firstName || '');
+        const finalLast = lastName !== undefined ? inLast : (user.lastName || '');
+        composedRealName = `${finalFirst} ${finalLast}`.trim();
+        user.firstName = finalFirst;
+        user.lastName = finalLast;
+      } else {
+        composedRealName = String(realName || '').trim().replace(/\s+/g, ' ');
+        const parsed = splitRealNameParts(composedRealName, user.gamertag);
+        user.firstName = parsed.firstName;
+        user.lastName = parsed.lastName;
+      }
+
+      if (
+        composedRealName &&
+        user.gamertag &&
+        composedRealName.toLowerCase() === user.gamertag.trim().toLowerCase()
+      ) {
+        return res.status(400).json({
+          success: false,
+          field: 'realName',
+          message: 'Veuillez saisir votre vrai Nom et Prénom (et non votre pseudo / gamertag).'
+        });
+      }
+      user.realName = composedRealName;
+    }
+
     if (nationality !== undefined) user.nationality = String(nationality).trim();
     if (phone !== undefined) user.phone = String(phone).trim();
+    if (shippingAddress && typeof shippingAddress === 'object') {
+      user.shippingAddress = {
+        address: String(shippingAddress.address ?? user.shippingAddress?.address ?? '').trim(),
+        addressComplement: String(shippingAddress.addressComplement ?? user.shippingAddress?.addressComplement ?? '').trim(),
+        city: String(shippingAddress.city ?? user.shippingAddress?.city ?? '').trim(),
+        governorate: String(shippingAddress.governorate ?? user.shippingAddress?.governorate ?? '').trim(),
+        postalCode: String(shippingAddress.postalCode ?? user.shippingAddress?.postalCode ?? '').trim(),
+        country: String(shippingAddress.country ?? user.shippingAddress?.country ?? 'Tunisie').trim() || 'Tunisie'
+      };
+    }
     if (inGameRole !== undefined) user.inGameRole = String(inGameRole).trim();
     if (favoriteGame !== undefined) user.favoriteGame = nextFavoriteGame;
     user.discordTag = nextDiscordTag;

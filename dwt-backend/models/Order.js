@@ -29,13 +29,18 @@ const orderSchema = new mongoose.Schema(
       }
     ],
     shippingAddress: {
-      fullName: { type: String, required: [true, 'Le nom complet est requis'] },
+      firstName: { type: String, trim: true, default: '' },
+      lastName: { type: String, trim: true, default: '' },
+      fullName: { type: String, required: [true, 'Le nom et prénom sont requis'], trim: true },
       email: { type: String, required: [true, "L'email est requis"], lowercase: true, trim: true },
-      phone: { type: String, default: '' },
-      address: { type: String, required: [true, "L'adresse est requise"] },
-      city: { type: String, required: [true, 'La ville est requise'] },
-      postalCode: { type: String, required: [true, 'Le code postal est requis'] },
-      country: { type: String, required: true, default: 'France' }
+      phone: { type: String, required: [true, 'Le numéro de téléphone est requis'], trim: true },
+      address: { type: String, required: [true, "L'adresse de livraison est requise"], trim: true },
+      addressComplement: { type: String, trim: true, default: '' },
+      governorate: { type: String, trim: true, default: '' },
+      city: { type: String, required: [true, 'La ville est requise'], trim: true },
+      postalCode: { type: String, required: [true, 'Le code postal est requis'], trim: true },
+      country: { type: String, required: true, default: 'Tunisie', trim: true },
+      deliveryNotes: { type: String, trim: true, default: '' }
     },
     paymentMethod: {
       type: String,

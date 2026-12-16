@@ -7,6 +7,16 @@ const applicationSchema = new mongoose.Schema(
       required: [true, 'Le gamertag est obligatoire'],
       trim: true
     },
+    realName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    phone: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     email: {
       type: String,
       required: [true, "L'adresse email est obligatoire"],

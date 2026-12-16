@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+  getCheckoutPrefill,
   createOrder,
   getMyOrders,
   getOrderById,
@@ -10,6 +11,9 @@ const {
   getRevenueStats
 } = require('../controllers/orderController');
 const { protect, authorize, optionalAuth } = require('../middlewares/auth');
+
+// Pré-remplissage automatique des coordonnées personnelles réelles (Nom, Prénom, Téléphone, Email, Adresse)
+router.get('/checkout-prefill', optionalAuth, getCheckoutPrefill);
 
 // Passer une commande (avec ou sans compte connecté)
 router.post('/', optionalAuth, createOrder);

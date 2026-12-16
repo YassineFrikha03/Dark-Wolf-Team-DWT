@@ -466,14 +466,113 @@ function renderPanel() {
     qty.textContent = totalQ;
     badge.textContent = totalQ;
 }
+let staticCheckoutMode = false;
+let staticPrefillCache = {
+    firstName: "",
+    lastName: "",
+    phone: "",
+    email: "",
+    address: "",
+    city: "",
+    postalCode: "",
+    country: "Tunisie",
+};
+
+async function loadStaticCheckoutPrefill() {
+    try {
+        const tok = localStorage.getItem("dwt_token") || sessionStorage.getItem("dwt_token");
+        const headers = tok ? { Authorization: `Bearer ${tok}` } : {};
+        const resp = await fetch("http://localhost:5000/api/orders/checkout-prefill", { headers });
+        if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.prefill) {
+                staticPrefillCache = {
+                    ...staticPrefillCache,
+                    firstName: data.prefill.firstName || staticPrefillCache.firstName,
+                    lastName: data.prefill.lastName || staticPrefillCache.lastName,
+                    phone: data.prefill.phone || staticPrefillCache.phone,
+                    email: data.prefill.email || staticPrefillCache.email,
+                    address: data.prefill.address || staticPrefillCache.address,
+                    city: data.prefill.city || staticPrefillCache.city,
+                    postalCode: data.prefill.postalCode || staticPrefillCache.postalCode,
+                    country: data.prefill.country || "Tunisie",
+                };
+            }
+        }
+    } catch (_) {}
+}
+
 function togglePanel() {
     document.getElementById("opanel").classList.toggle("open");
 }
-function confirmOrder() {
+
+async function confirmOrder() {
     if (!cart.length) return;
-    alert(
-        "🐺 Order confirmed! Dark Wolf Team thanks you.\nConfirmation email incoming.",
-    );
+    const el = document.getElementById("opitems");
+
+    if (!staticCheckoutMode) {
+        staticCheckoutMode = true;
+        await loadStaticCheckoutPrefill();
+        const inpStyle = "width:100%;background:#0c0c0c;border:1px solid #2a2a2a;border-radius:5px;padding:8px 10px;color:#f0f0f0;font-size:12px;margin-bottom:8px;box-sizing:border-box";
+        el.innerHTML = `
+          <div style="padding:6px 0;font-family:Rajdhani,sans-serif">
+            <div style="font-size:13px;font-weight:700;color:#fff;text-transform:uppercase;margin-bottom:8px;letter-spacing:.08em">Coordonnées & Adresse de Livraison</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <input id="st_fname" placeholder="Prénom réel *" value="${staticPrefillCache.firstName}" style="${inpStyle}">
+              <input id="st_lname" placeholder="Nom de famille *" value="${staticPrefillCache.lastName}" style="${inpStyle}">
+            </div>
+            <input id="st_phone" placeholder="Numéro de téléphone *" value="${staticPrefillCache.phone}" style="${inpStyle}">
+            <input id="st_email" placeholder="Email *" value="${staticPrefillCache.email}" style="${inpStyle}">
+            <input id="st_addr" placeholder="Adresse complète de livraison *" value="${staticPrefillCache.address}" style="${inpStyle}">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <input id="st_city" placeholder="Ville *" value="${staticPrefillCache.city}" style="${inpStyle}">
+              <input id="st_zip" placeholder="Code postal *" value="${staticPrefillCache.postalCode}" style="${inpStyle}">
+            </div>
+            <div id="st_err" style="color:#f87171;font-size:11.5px;margin-top:4px"></div>
+            <button type="button" onclick="staticCheckoutMode=false;renderPanel()" style="margin-top:6px;background:#171717;border:1px solid #2a2a2a;color:#ccc;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:11px;text-transform:uppercase">Retour au panier</button>
+          </div>
+        `;
+        return;
+    }
+
+    const firstName = (document.getElementById("st_fname")?.value || "").trim();
+    const lastName = (document.getElementById("st_lname")?.value || "").trim();
+    const phone = (document.getElementById("st_phone")?.value || "").trim();
+    const email = (document.getElementById("st_email")?.value || "").trim();
+    const address = (document.getElementById("st_addr")?.value || "").trim();
+    const city = (document.getElementById("st_city")?.value || "").trim();
+    const postalCode = (document.getElementById("st_zip")?.value || "").trim();
+    const errBox = document.getElementById("st_err");
+
+    if (!firstName || !lastName || phone.replace(/\D/g, "").length < 8 || !email || !address || !city || !postalCode) {
+        if (errBox) errBox.textContent = "Veuillez remplir vos Nom, Prénom réels, Téléphone, Email et Adresse complète.";
+        return;
+    }
+
+    try {
+        const tok = localStorage.getItem("dwt_token") || sessionStorage.getItem("dwt_token");
+        const headers = { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) };
+        const itemsPrice = cart.reduce((s, it) => s + it.price * it.qty, 0);
+        const resp = await fetch("http://localhost:5000/api/orders", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                orderItems: cart.map((it) => ({ name: it.name, qty: it.qty, price: it.price, size: "M", image: "/logo-dwt.png" })),
+                shippingAddress: { firstName, lastName, fullName: `${firstName} ${lastName}`, phone, email, address, city, postalCode, country: "Tunisie" },
+                itemsPrice,
+                shippingPrice: itemsPrice >= 150 ? 0 : 7,
+                totalPrice: itemsPrice + (itemsPrice >= 150 ? 0 : 7),
+                paymentMethod: "Paiement à la livraison",
+            }),
+        });
+        const resJson = await resp.json();
+        if (!resp.ok) {
+            if (errBox) errBox.textContent = resJson.message || "Erreur validation commande.";
+            return;
+        }
+    } catch (_) {}
+
+    staticCheckoutMode = false;
     cart = [];
     renderPanel();
     document.getElementById("opanel").classList.remove("open");

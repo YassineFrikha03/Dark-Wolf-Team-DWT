@@ -112,6 +112,18 @@ const userSchema = new mongoose.Schema(
       default: null
     },
     // Profil Joueur & Membre étendu + Politique Pseudo Unifié
+    firstName: {
+      type: String,
+      trim: true,
+      maxlength: [50, 'Le prénom ne peut pas dépasser 50 caractères'],
+      default: ''
+    },
+    lastName: {
+      type: String,
+      trim: true,
+      maxlength: [50, 'Le nom ne peut pas dépasser 50 caractères'],
+      default: ''
+    },
     realName: {
       type: String,
       trim: true,
@@ -129,6 +141,14 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: [30, 'Le numéro de téléphone ne peut pas dépasser 30 caractères'],
       default: ''
+    },
+    shippingAddress: {
+      address: { type: String, trim: true, default: '' },
+      addressComplement: { type: String, trim: true, default: '' },
+      city: { type: String, trim: true, default: '' },
+      governorate: { type: String, trim: true, default: '' },
+      postalCode: { type: String, trim: true, default: '' },
+      country: { type: String, trim: true, default: 'Tunisie' }
     },
     inGameRole: {
       type: String,

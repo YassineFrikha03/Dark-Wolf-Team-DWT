@@ -180,7 +180,13 @@ export const AuthProvider = ({ children }) => {
   };
 
   const updateUser = (updatedUser) => {
-    setUser(updatedUser);
+    setUser((prev) => {
+      if (typeof updatedUser === 'function') return updatedUser(prev);
+      if (prev && updatedUser && typeof updatedUser === 'object') {
+        return { ...prev, ...updatedUser };
+      }
+      return updatedUser;
+    });
   };
 
   return (

@@ -24,6 +24,8 @@ import {
 const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onOpenCredentialRequest }) => {
   const [formData, setFormData] = useState({
     gamertag: '',
+    firstName: '',
+    lastName: '',
     realName: '',
     nationality: '',
     phone: '',
@@ -52,9 +54,19 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
         : {};
     const discVal = user.discordTag || user.socialLinks?.discord || '';
 
+    const rawReal = String(user.realName || '').trim().replace(/\s+/g, ' ');
+    const isPseudoReal =
+      rawReal && user.gamertag && rawReal.toLowerCase() === String(user.gamertag).trim().toLowerCase();
+    const safeReal = isPseudoReal ? '' : rawReal;
+    const realParts = safeReal ? safeReal.split(' ').filter(Boolean) : [];
+    const initFirst = user.firstName || (realParts.length >= 1 ? realParts[0] : '');
+    const initLast = user.lastName || (realParts.length >= 2 ? realParts.slice(1).join(' ') : '');
+
     setFormData({
       gamertag: user.gamertag || '',
-      realName: user.realName || '',
+      firstName: initFirst,
+      lastName: initLast,
+      realName: `${initFirst} ${initLast}`.trim() || safeReal,
       nationality: user.nationality || '',
       phone: user.phone || '',
       discordTag: discVal,
@@ -158,10 +170,29 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
       return;
     }
 
+    const composedRealName = `${(formData.firstName || '').trim()} ${(formData.lastName || '').trim()}`
+      .trim()
+      .replace(/\s+/g, ' ');
+    if (
+      composedRealName &&
+      formData.gamertag.trim() &&
+      composedRealName.toLowerCase() === formData.gamertag.trim().toLowerCase()
+    ) {
+      showToast?.(
+        'Veuillez indiquer vos vrais Nom et Prénom civils (et non votre pseudo / gamertag).',
+        'error',
+        5500
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         ...formData,
+        firstName: (formData.firstName || '').trim(),
+        lastName: (formData.lastName || '').trim(),
+        realName: composedRealName,
         socialLinks: {
           ...formData.socialLinks,
           discord: formData.discordTag.trim()
@@ -476,21 +507,49 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
             </div>
           </div>
 
-          {/* Section 2 : Informations Personnelles & Biographie */}
+          {/* Section 2 : Informations Personnelles & Coordonnées Boutique */}
           <div style={{ background: '#070a12', border: '1px solid #1e293b', borderRadius: '10px', padding: '16px' }}>
-            <div style={{ fontSize: '12px', fontWeight: '800', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <User size={15} color="#38bdf8" /> Informations Personnelles
+            <div style={{ fontSize: '12px', fontWeight: '800', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <User size={15} color="#38bdf8" /> Informations Personnelles & Livraison Boutique
+            </div>
+            <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '12px' }}>
+              Votre vrai Prénom, Nom de famille (pas votre pseudo) et Téléphone seront automatiquement pré-remplis lors de vos commandes sur la boutique.
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '12px' }}>
               <div className="dash-form-group" style={{ marginBottom: 0 }}>
-                <label className="dash-form-label">Nom & Prénom complets</label>
+                <label className="dash-form-label">Prénom réel (pas le pseudo)</label>
                 <input
                   type="text"
                   className="dash-form-input"
-                  placeholder="Ex : Yassine Ben Ali"
-                  value={formData.realName}
-                  onChange={(e) => setFormData({ ...formData, realName: e.target.value })}
+                  placeholder="Ex : Yassine"
+                  value={formData.firstName}
+                  onChange={(e) => {
+                    const nextFirst = e.target.value;
+                    setFormData({
+                      ...formData,
+                      firstName: nextFirst,
+                      realName: `${nextFirst.trim()} ${(formData.lastName || '').trim()}`.trim()
+                    });
+                  }}
+                />
+              </div>
+
+              <div className="dash-form-group" style={{ marginBottom: 0 }}>
+                <label className="dash-form-label">Nom de famille réel</label>
+                <input
+                  type="text"
+                  className="dash-form-input"
+                  placeholder="Ex : Frikha"
+                  value={formData.lastName}
+                  onChange={(e) => {
+                    const nextLast = e.target.value;
+                    setFormData({
+                      ...formData,
+                      lastName: nextLast,
+                      realName: `${(formData.firstName || '').trim()} ${nextLast.trim()}`.trim()
+                    });
+                  }}
                 />
               </div>
 
@@ -509,12 +568,12 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
 
               <div className="dash-form-group" style={{ marginBottom: 0 }}>
                 <label className="dash-form-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Phone size={12} /> Téléphone / WhatsApp
+                  <Phone size={12} /> Numéro de Téléphone
                 </label>
                 <input
-                  type="text"
+                  type="tel"
                   className="dash-form-input"
-                  placeholder="Ex : +216 ..."
+                  placeholder="Ex : +216 55 123 456"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 />

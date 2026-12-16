@@ -3122,10 +3122,13 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                           />
                           <div>
                             <span className="dash-item-title">
-                              {order.shippingAddress?.fullName} - {order.orderItems?.[0]?.name} (x{order.orderItems?.[0]?.qty})
+                              {order.shippingAddress?.fullName}
+                              {order.user?.gamertag ? ` (${order.user.gamertag})` : ''} - {order.orderItems?.[0]?.name} (x{order.orderItems?.[0]?.qty})
                             </span>
                             <div style={{ fontSize: '12px', color: '#64748b' }}>
-                              {order.shippingAddress?.email} • {order.user ? 'Joueur Inscrit' : 'Visiteur'}
+                              {order.shippingAddress?.phone ? `Tel: ${order.shippingAddress.phone} • ` : ''}
+                              {order.shippingAddress?.city ? `${order.shippingAddress.city} • ` : ''}
+                              {order.shippingAddress?.email}
                             </div>
                           </div>
                         </div>
@@ -3667,12 +3670,23 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
                             <div>
                               <div className="dash-item-title" style={{ fontSize: '15px' }}>
                                 Commande #{o._id.slice(-6).toUpperCase()} • {o.shippingAddress?.fullName}
+                                {o.user?.gamertag ? (
+                                  <span style={{ fontSize: '11.5px', color: '#38bdf8', fontWeight: 700, marginLeft: '6px' }}>
+                                    (Pseudo: {o.user.gamertag})
+                                  </span>
+                                ) : null}
                               </div>
                               <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '3px' }}>
                                 <strong>Articles :</strong> {o.orderItems?.map(it => `${it.name} (x${it.qty}${it.size ? ` / ${it.size}` : ''})`).join(', ')}
                               </div>
+                              <div style={{ fontSize: '12px', color: '#cbd5e1', marginTop: '3px' }}>
+                                <strong>Livraison :</strong> {o.shippingAddress?.address}
+                                {o.shippingAddress?.addressComplement ? `, ${o.shippingAddress.addressComplement}` : ''}, {o.shippingAddress?.postalCode} {o.shippingAddress?.city}
+                                {o.shippingAddress?.governorate ? ` (${o.shippingAddress.governorate})` : ''} — {o.shippingAddress?.country || 'Tunisie'}
+                              </div>
                               <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-                                 {o.shippingAddress?.address}, {o.shippingAddress?.city} •  {o.shippingAddress?.phone} •  {o.shippingAddress?.email}
+                                <strong>Contact :</strong> Tel {o.shippingAddress?.phone || 'Non renseigné'} • {o.shippingAddress?.email}
+                                {o.shippingAddress?.deliveryNotes ? ` • Note: ${o.shippingAddress.deliveryNotes}` : ''}
                               </div>
                               <div style={{ fontSize: '11px', color: '#475569', marginTop: '3px' }}>
                                 Date: {new Date(o.createdAt).toLocaleString('fr-FR')}

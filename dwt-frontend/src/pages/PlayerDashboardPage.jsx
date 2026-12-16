@@ -3196,18 +3196,23 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                   myOrders.map((ord) => (
                     <div className="dash-list-item-row" key={ord._id}>
                       <div className="dash-item-left">
-                        <img src={ord.orderItems?.[0]?.image || 'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=200&q=80'} alt="" className="dash-avatar-tiny" />
+                        <img src={getImageUrl(ord.orderItems?.[0]?.image) || 'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=200&q=80'} alt="" className="dash-avatar-tiny" />
                         <div>
                           <div className="dash-item-title">
-                            {ord.orderItems?.[0]?.name} (Total: {ord.totalPrice} DT)
+                            {ord.orderItems?.map((it) => `${it.name} x${it.qty}`).join(', ')} (Total: {Number(ord.totalPrice || 0).toFixed(2)} TND)
                           </div>
-                          <div style={{ fontSize: '12px', color: '#64748b' }}>
+                          <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
+                            Destinataire : <strong style={{ color: '#e2e8f0' }}>{ord.shippingAddress?.fullName}</strong>
+                            {ord.shippingAddress?.phone ? ` • Tel : ${ord.shippingAddress.phone}` : ''}
+                            {ord.shippingAddress?.address ? ` • Livraison : ${ord.shippingAddress.address}, ${ord.shippingAddress.city} (${ord.shippingAddress.postalCode})` : ''}
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                             Statut : <span style={{ color: 'var(--red-primary)', fontWeight: '700' }}>{ord.orderStatus}</span> • Date: {new Date(ord.createdAt).toLocaleDateString('fr-FR')}
                           </div>
                         </div>
                       </div>
                       <span className="inventory-badge-recu">
-                        {ord.orderStatus === 'delivered' ? 'Livré ✓' : 'En cours '}
+                        {ord.orderStatus === 'delivered' ? 'Livré' : 'En cours'}
                       </span>
                     </div>
                   ))
