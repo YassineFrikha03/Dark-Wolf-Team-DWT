@@ -539,6 +539,7 @@ const updateProfile = async (req, res, next) => {
       const escapedOld = oldGamertag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const rosterUpdate = {};
       if (user.gamertag && user.gamertag !== oldGamertag) rosterUpdate.gamertag = user.gamertag;
+      if (avatar !== undefined && user.avatar) rosterUpdate.avatar = user.avatar;
       if (realName !== undefined && user.realName) rosterUpdate.realName = user.realName;
       if (nationality !== undefined && user.nationality) rosterUpdate.nationality = user.nationality;
       if (inGameRole !== undefined && user.inGameRole) rosterUpdate.role = user.inGameRole;
@@ -559,6 +560,59 @@ const updateProfile = async (req, res, next) => {
         ? 'Profil mis à jour et Identité Unifiée certifiée (+20 Points & +25 XP) !'
         : 'Profil mis à jour avec succès',
       identityBonusAwarded,
+      user: userObj
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Mettre à jour directement la photo de profil d'un joueur ou membre
+// @route   PUT /api/auth/avatar
+// @access  Privé
+const updateAvatar = async (req, res, next) => {
+  try {
+    const rawAvatar = req.body?.avatar;
+    const cleanAvatar = String(rawAvatar || '').trim();
+
+    if (!cleanAvatar) {
+      return res.status(400).json({
+        success: false,
+        message: 'Veuillez sélectionner ou fournir une image de profil valide.'
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Utilisateur introuvable'
+      });
+    }
+
+    user.avatar = cleanAvatar;
+    await user.save({ validateBeforeSave: false });
+
+    // Synchroniser immédiatement la photo sur toutes les fiches Roster Player associées à ce gamertag
+    if (user.gamertag) {
+      const escapedTag = String(user.gamertag).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      await Player.updateMany(
+        { gamertag: { $regex: new RegExp(`^${escapedTag}$`, 'i') } },
+        { $set: { avatar: cleanAvatar } }
+      ).catch(() => null);
+    }
+
+    const userObj = user.toObject();
+    const parsedName = splitRealNameParts(userObj.realName, userObj.gamertag);
+    if (!userObj.firstName && parsedName.firstName) userObj.firstName = parsedName.firstName;
+    if (!userObj.lastName && parsedName.lastName) userObj.lastName = parsedName.lastName;
+    if (userObj.realName && !parsedName.realName) userObj.realName = '';
+    userObj.nicknameStatus = getUnifiedNicknameStatus(userObj);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Photo de profil mise à jour avec succès.',
+      avatar: user.avatar,
       user: userObj
     });
   } catch (error) {
@@ -1027,6 +1081,7 @@ module.exports = {
   login,
   getMe,
   updateProfile,
+  updateAvatar,
   changePassword,
   forgotPassword,
   verifyResetCode,

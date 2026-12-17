@@ -5,6 +5,7 @@ const {
   login,
   getMe,
   updateProfile,
+  updateAvatar,
   changePassword,
   forgotPassword,
   verifyResetCode,
@@ -39,6 +40,7 @@ router.post('/reset-password', resetPassword);
 // Routes privées utilisateur
 router.get('/me', protect, getMe);
 router.put('/profile', protect, updateProfile);
+router.put('/avatar', protect, updateAvatar);
 router.put('/change-password', protect, changePassword);
 
 module.exports = router;

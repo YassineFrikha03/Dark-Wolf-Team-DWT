@@ -79,6 +79,7 @@ import ModerationAdminSection from '../components/ModerationAdminSection';
 import MatchCandidatePicker from '../components/MatchCandidatePicker';
 import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
+import SpaceLoader from '../components/SpaceLoader';
 import API from '../services/api';
 import { getImageUrl } from '../utils/imageUrl';
 import { getGameScoringConfig, getScoreFormConfig, hasMatchOpponent, formatMatchTitle, hasMatchScore, formatMatchScore } from '../utils/gameStatsLabels';
@@ -91,6 +92,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
   const [activeNav, setActiveNav] = useState('Tableau de Bord');
   const [shopSubTab, setShopSubTab] = useState('revenue'); // revenue, products, stocks, categories, orders
   const [loading, setLoading] = useState(true);
+  const [initialLoaded, setInitialLoaded] = useState(false);
 
   const handleLogout = () => {
     openConfirm({
@@ -620,6 +622,7 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
       console.error('Erreur lors du chargement des données:', err);
     } finally {
       setLoading(false);
+      setInitialLoaded(true);
     }
   };
 
@@ -2707,6 +2710,16 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
     { label: 'Paramètres', icon: <Settings size={18} /> },
   ];
 
+  if (loading && !initialLoaded) {
+    return (
+      <SpaceLoader
+        space="admin"
+        title="Chargement de l Admin Dashboard"
+        subtitle="Synchronisation des statistiques, matchs, membres, commandes et modération..."
+      />
+    );
+  }
+
   return (
     <div className="dashboard-page-bg">
       {/* Cyber Design System Modals & Toasts */}
@@ -2773,6 +2786,8 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
         {/* Right Main Pane */}
         <main className="dash-main-pane">
+          {loading && initialLoaded && <SpaceLoader space="admin" mode="banner" />}
+
           {/* Header Title Row with Notification Center */}
           <div className="dash-title-row">
             <div>

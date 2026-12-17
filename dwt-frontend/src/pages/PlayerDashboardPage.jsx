@@ -48,6 +48,7 @@ import {
   ShieldCheck,
   AlertTriangle,
   Edit3,
+  Camera,
   Gift,
   KeyRound,
   Film
@@ -55,6 +56,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { WolfLogo } from '../components/WolfLogo';
 import { CyberToast } from '../components/CyberToast';
+import SpaceLoader from '../components/SpaceLoader';
 import LiveMatchModal from '../components/LiveMatchModal';
 import MemberActivitiesSection from '../components/MemberActivitiesSection';
 import EditPlayerProfileModal from '../components/EditPlayerProfileModal';
@@ -79,6 +81,9 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const { user, logout, updateUser } = useAuth();
   const [activeNav, setActiveNav] = useState(initialTab || 'Mon Profil');
   const [loading, setLoading] = useState(true);
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [uploadingQuickAvatar, setUploadingQuickAvatar] = useState(false);
+  const quickAvatarInputRef = useRef(null);
   const [toastMessage, setToastMessage] = useState(null);
   const [selectedLiveMatch, setSelectedLiveMatch] = useState(null);
 
@@ -292,6 +297,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
       console.error('Erreur lors du chargement des données joueur:', err);
     } finally {
       setLoading(false);
+      setInitialLoaded(true);
     }
   };
 
@@ -688,8 +694,67 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
   const handleProfileSaved = (updatedUser) => {
     if (updatedUser) {
       updateUser(updatedUser);
+      if (updatedUser.avatar && updatedUser.gamertag) {
+        const tagLower = updatedUser.gamertag.trim().toLowerCase();
+        setRosterPlayers((prev) =>
+          prev.map((p) =>
+            (p.gamertag || '').trim().toLowerCase() === tagLower
+              ? { ...p, avatar: updatedUser.avatar }
+              : p
+          )
+        );
+      }
     }
     refreshMissionsAndActivities();
+  };
+
+  const handleQuickAvatarChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast('Veuillez sélectionner un fichier image valide (JPG, PNG, WEBP...).', 'error');
+      e.target.value = '';
+      return;
+    }
+
+    setUploadingQuickAvatar(true);
+    try {
+      const formBody = new FormData();
+      formBody.append('file', file);
+      const upRes = await API.post('/upload', formBody, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+
+      const uploadedPath = upRes.data?.fileUrl || upRes.data?.filePath || upRes.data?.url;
+      if (!uploadedPath) {
+        throw new Error('Chemin de la photo introuvable après téléversement.');
+      }
+
+      const saveRes = await API.put('/auth/avatar', { avatar: uploadedPath });
+      if (saveRes.data?.success && saveRes.data?.user) {
+        updateUser(saveRes.data.user);
+        const tagLower = String(saveRes.data.user.gamertag || user?.gamertag || '').trim().toLowerCase();
+        if (tagLower) {
+          setRosterPlayers((prev) =>
+            prev.map((p) =>
+              (p.gamertag || '').trim().toLowerCase() === tagLower
+                ? { ...p, avatar: uploadedPath }
+                : p
+            )
+          );
+        }
+        showToast('Votre photo de profil a été modifiée avec succès.', 'success');
+      }
+    } catch (err) {
+      showToast(
+        err.response?.data?.message || err.message || 'Erreur lors de la modification de votre photo de profil.',
+        'error'
+      );
+    } finally {
+      setUploadingQuickAvatar(false);
+      e.target.value = '';
+    }
   };
 
   // Enregistrer un pronostic
@@ -920,6 +985,16 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
     { label: 'Actualités', icon: <FileText size={18} /> },
   ];
 
+  if (loading && !initialLoaded) {
+    return (
+      <SpaceLoader
+        space="player"
+        title="Chargement de votre Espace Joueur"
+        subtitle="Synchronisation de votre profil, convocations, quêtes, classement et performances..."
+      />
+    );
+  }
+
   return (
     <div className="dashboard-page-bg" style={{ minHeight: '100vh', padding: '24px 20px 80px' }}>
       {/* Cyber Design System Toast Notification */}
@@ -1079,11 +1154,26 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
 
         {/* Right Main Pane */}
         <main className="dash-main-pane">
+          {loading && initialLoaded && <SpaceLoader space="player" mode="banner" />}
+
           {/* Header Title Row avec Système de Notifications */}
           <div className="dash-title-row" style={{ position: 'relative' }}>
             <h1 className="dash-page-title">
               ESPACE <span className="red-glow-txt">JOUEUR & MEUTE</span>
             </h1>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={fetchPlayerData}
+                disabled={loading}
+                className="bnav-player"
+                title="Rafraîchir les données de votre espace"
+                style={{ padding: '7px 12px', fontSize: '11.5px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                <span>{loading ? 'Chargement...' : 'Actualiser'}</span>
+              </button>
 
             <div style={{ position: 'relative' }} ref={notifRef}>
               <div
@@ -1201,34 +1291,86 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                 </div>
               )}
             </div>
+            </div>
           </div>
+
+          {/* Input fichier caché pour changement direct de photo de profil en 1 clic */}
+          <input
+            type="file"
+            ref={quickAvatarInputRef}
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={handleQuickAvatarChange}
+          />
 
           {/* Player Welcome Hero Banner */}
           <div className="player-hero-banner" style={{ position: 'relative', overflow: 'hidden' }}>
             <div
               className={`avatar-frame-wrapper avatar-frame-${currentFrame}`}
-              onClick={() => setShowEditProfileModal(true)}
-              style={{ cursor: 'pointer' }}
-              title="Cliquer pour modifier mon profil"
+              onClick={() => {
+                if (!uploadingQuickAvatar) quickAvatarInputRef.current?.click();
+              }}
+              style={{ cursor: uploadingQuickAvatar ? 'wait' : 'pointer', position: 'relative' }}
+              title="Cliquer pour changer ma photo de profil"
             >
               <div
                 style={{
-                  width: '64px',
-                  height: '64px',
+                  width: '68px',
+                  height: '68px',
                   borderRadius: '50%',
                   background: 'linear-gradient(135deg, #1e293b, #0f172a)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  overflow: 'hidden'
+                  overflow: 'hidden',
+                  position: 'relative'
                 }}
               >
                 <img
                   src={getImageUrl(user?.avatar) || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=250&q=80'}
                   alt={user?.gamertag || 'Joueur'}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    opacity: uploadingQuickAvatar ? 0.35 : 1,
+                    transition: 'opacity 0.2s ease'
+                  }}
                 />
+                {uploadingQuickAvatar && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: 'rgba(7, 8, 12, 0.55)'
+                    }}
+                  >
+                    <RefreshCw size={20} color="#ffffff" className="animate-spin" />
+                  </div>
+                )}
               </div>
+              <span
+                style={{
+                  position: 'absolute',
+                  right: '-2px',
+                  bottom: '-2px',
+                  width: '24px',
+                  height: '24px',
+                  borderRadius: '50%',
+                  background: '#e60000',
+                  border: '2px solid #0b0f19',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.6)'
+                }}
+              >
+                <Camera size={12} />
+              </span>
             </div>
 
             <div className="player-greeting-col" style={{ flex: 1 }}>
@@ -1265,6 +1407,27 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                     </button>
                   );
                 })()}
+                <button
+                  type="button"
+                  onClick={() => quickAvatarInputRef.current?.click()}
+                  disabled={uploadingQuickAvatar}
+                  style={{
+                    background: 'rgba(230, 0, 0, 0.16)',
+                    border: '1px solid rgba(230, 0, 0, 0.55)',
+                    color: '#ffffff',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: uploadingQuickAvatar ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px'
+                  }}
+                >
+                  <Camera size={12} />
+                  <span>{uploadingQuickAvatar ? 'Téléversement...' : 'Changer ma Photo'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowEditProfileModal(true)}
@@ -3383,7 +3546,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                             onClick={() => handleSelectContact(conv.user)}
                           >
                             <img
-                              src={conv.user?.avatar || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=150&q=80'}
+                              src={getImageUrl(conv.user?.avatar) || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=150&q=80'}
                               alt=""
                               style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #232c40', flexShrink: 0 }}
                             />
@@ -3430,7 +3593,7 @@ const PlayerDashboardPage = ({ onBackToSite, onGoToAdmin, onLogout, initialTab =
                         </div>
                       ) : (
                         <img
-                          src={activeContact?.avatar || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=150&q=80'}
+                          src={getImageUrl(activeContact?.avatar) || 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?auto=format&fit=crop&w=150&q=80'}
                           alt=""
                           style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--red-primary)' }}
                         />

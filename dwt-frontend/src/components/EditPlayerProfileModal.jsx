@@ -140,6 +140,15 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
     showToast?.(`Pseudo "${cleanTag}" appliqué sur Discord et tous vos jeux sélectionnés.`, 'info');
   };
 
+  const persistAvatarDirectly = async (avatarUrl) => {
+    const cleanUrl = String(avatarUrl || '').trim();
+    if (!cleanUrl) return;
+    const avatarRes = await API.put('/auth/avatar', { avatar: cleanUrl });
+    if (avatarRes.data?.success && avatarRes.data?.user) {
+      onSaved?.(avatarRes.data.user);
+    }
+  };
+
   const handleAvatarUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -153,12 +162,14 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
       const uploadedPath = res.data?.fileUrl || res.data?.filePath || res.data?.url;
       if (uploadedPath) {
         setFormData((prev) => ({ ...prev, avatar: uploadedPath }));
-        showToast?.('Photo de profil téléversée ! Cliquez sur Enregistrer pour sauvegarder.', 'success');
+        await persistAvatarDirectly(uploadedPath);
+        showToast?.('Votre nouvelle photo de profil a été enregistrée immédiatement.', 'success');
       }
     } catch (err) {
       showToast?.(err.response?.data?.message || 'Erreur lors du téléversement de l avatar', 'error');
     } finally {
       setUploadingAvatar(false);
+      e.target.value = '';
     }
   };
 
@@ -361,6 +372,35 @@ const EditPlayerProfileModal = ({ isOpen, onClose, user, onSaved, showToast, onO
                   onChange={(e) => setFormData({ ...formData, avatar: e.target.value })}
                   style={{ flex: 1, minWidth: '180px', padding: '6px 10px', fontSize: '12px' }}
                 />
+                {formData.avatar && formData.avatar !== user?.avatar && (
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={async () => {
+                      setUploadingAvatar(true);
+                      try {
+                        await persistAvatarDirectly(formData.avatar);
+                        showToast?.('Photo de profil mise à jour avec succès.', 'success');
+                      } catch (err) {
+                        showToast?.(err.response?.data?.message || 'Erreur sauvegarde photo', 'error');
+                      } finally {
+                        setUploadingAvatar(false);
+                      }
+                    }}
+                    style={{
+                      background: 'rgba(34, 197, 94, 0.16)',
+                      border: '1px solid #22c55e',
+                      color: '#4ade80',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: '700',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Appliquer cette photo
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { Shield } from 'lucide-react';
 import { WolfLogo } from './WolfLogo';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
+import { getImageUrl } from '../utils/imageUrl';
 
 const Navbar = ({
   onOpenAuth,
@@ -371,7 +372,22 @@ const Navbar = ({
                 onClick={() => onOpenPlayer ? onOpenPlayer('Mon Profil') : (onOpenFanPortal && onOpenFanPortal('PROFILE'))}
                 title="Accéder à mon Espace Joueur & Meute (Page Complète)"
               >
-                <WolfLogo size={15} />
+                {user.avatar ? (
+                  <img
+                    src={getImageUrl(user.avatar)}
+                    alt={user.gamertag || 'Profil'}
+                    style={{
+                      width: '20px',
+                      height: '20px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: '1px solid rgba(255,255,255,0.3)',
+                      flexShrink: 0
+                    }}
+                  />
+                ) : (
+                  <WolfLogo size={15} />
+                )}
                 <span>{user.gamertag || user.email?.split('@')[0]}</span>
                 <span
                   className="bnav-badge-rank"

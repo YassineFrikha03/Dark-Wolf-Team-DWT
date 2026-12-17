@@ -38,6 +38,7 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import RecruitmentPage from './pages/RecruitmentPage';
 import ShopPage from './pages/ShopPage';
 import CustomizerModal from './customizer/CustomizerModal';
+import SpaceLoader from './components/SpaceLoader';
 
 function AppContent() {
   const { user, loading, logout, updateUser } = useAuth();
@@ -781,12 +782,11 @@ function AppContent() {
 
       {currentView === 'admin' && (
         loading ? (
-          <div style={{ minHeight: '100vh', background: '#07080c', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontFamily: '"Orbitron", sans-serif' }}>
-            <div style={{ textAlign: 'center' }}>
-              <div className="animate-spin" style={{ display: 'inline-block', width: '36px', height: '36px', border: '3px solid #1e2436', borderTopColor: '#e60000', borderRadius: '50%', marginBottom: '16px' }}></div>
-              <div style={{ fontSize: '12px', letterSpacing: '1px', color: '#94a3b8' }}>VÉRIFICATION DE SÉCURITÉ DWT...</div>
-            </div>
-          </div>
+          <SpaceLoader
+            space="admin"
+            title="Verification de Securite Admin"
+            subtitle="Controle des privileges et ouverture de l espace administration DWT..."
+          />
         ) : (!user || (user.role !== 'admin' && user.role !== 'moderator')) ? null : (
           <div className="admin-view-wrapper" style={{ minHeight: '100vh', background: '#07080c' }}>
             <AdminDashboardPage 
@@ -802,12 +802,11 @@ function AppContent() {
 
       {currentView === 'player' && (
         loading ? (
-          <div style={{ minHeight: '100vh', background: '#07080c', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontFamily: '"Orbitron", sans-serif' }}>
-            <div style={{ textAlign: 'center' }}>
-              <div className="animate-spin" style={{ display: 'inline-block', width: '36px', height: '36px', border: '3px solid #1e2436', borderTopColor: '#e60000', borderRadius: '50%', marginBottom: '16px' }}></div>
-              <div style={{ fontSize: '12px', letterSpacing: '1px', color: '#94a3b8' }}>CHARGEMENT ESPACE JOUEUR...</div>
-            </div>
-          </div>
+          <SpaceLoader
+            space="player"
+            title="Ouverture de l Espace Joueur"
+            subtitle="Verification de votre session membre et chargement de vos donnees..."
+          />
         ) : !user ? null : (user.role === 'admin' || user.role === 'moderator') ? (
           <div className="admin-view-wrapper" style={{ minHeight: '100vh', background: '#07080c' }}>
             <AdminDashboardPage 

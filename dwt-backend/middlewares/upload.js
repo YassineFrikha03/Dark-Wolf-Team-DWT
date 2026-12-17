@@ -22,7 +22,7 @@ const storage = multer.diskStorage({
 
 // Filtre pour les types de fichiers (images, vidéos, audio pour messages vocaux et modèles 3D GLB)
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = /jpeg|jpg|png|webp|gif|svg|avif|mp4|webm|mov|mkv|avi|ogg|m4v|glb|gltf|bin|mp3|wav|m4a|aac|opus|flac/;
+  const allowedTypes = /jpeg|jpg|jfif|png|webp|gif|svg|avif|bmp|heic|heif|mp4|webm|mov|mkv|avi|ogg|m4v|glb|gltf|bin|mp3|wav|m4a|aac|opus|flac/;
   const ext = path.extname(file.originalname).toLowerCase();
   const extname = allowedTypes.test(ext);
   const mimetype = allowedTypes.test(file.mimetype) ||
