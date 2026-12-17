@@ -36,3 +36,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Oversized local live recordings (>100 MB GitHub file limit)
+dwt-backend/uploads/file-1795868193010-815840587.webm

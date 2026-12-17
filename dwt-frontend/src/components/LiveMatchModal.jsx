@@ -473,6 +473,12 @@ const LiveMatchModal = ({ match, isOpen, onClose, onOpenFanPortal, currentPlayer
       .filter(Boolean)
   )];
   const activeViewerTag = userIdentityAliases[0] || '';
+  const viewerGamertag =
+    (match.confirmedPlayers || []).find((g) =>
+      userIdentityAliases.includes(String(g || '').trim().toLowerCase())
+    ) ||
+    String(currentPlayerGamertag || authUser?.gamertag || authUser?.name || '').trim() ||
+    activeViewerTag;
   const personalPlayerStat = userIdentityAliases.length > 0
     ? (analysisData?.playerStats || []).find(
         (p) => p.team === 'DWT' && userIdentityAliases.includes((p.gamertag || '').trim().toLowerCase())
