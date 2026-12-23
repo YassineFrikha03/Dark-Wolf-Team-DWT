@@ -155,7 +155,14 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" style={{ maxWidth: '420px' }}>
+      <div
+        className="modal"
+        style={{
+          width: tab === 'register' ? '500px' : '430px',
+          maxWidth: '94vw',
+          padding: tab === 'register' ? '26px 28px 22px' : undefined
+        }}
+      >
         <button className="mclose" onClick={onClose} aria-label="Close auth modal">
           <X size={18} />
         </button>
@@ -415,11 +422,11 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
                 background: 'rgba(56, 189, 248, 0.06)',
                 border: '1px solid rgba(56, 189, 248, 0.2)',
                 borderRadius: '6px',
-                padding: '12px',
-                marginBottom: '16px',
-                fontSize: '12px',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                fontSize: '11.5px',
                 color: '#cbd5e1',
-                lineHeight: 1.5
+                lineHeight: 1.45
               }}>
                 Les inscriptions libres sont fermées. Renseignez votre nom et votre adresse email : si votre candidature a déjà été validée suite au test, votre compte sera activé. Sinon, vous recevrez directement le formulaire officiel par email pour passer le test de sélection.
               </div>
@@ -450,13 +457,41 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', onSuccess, onOpenRec
 
               <TeamRulesChecklistCard
                 acceptedRules={regData.acceptedRules}
-                onChangeAccepted={(val) => setRegData((prev) => ({ ...prev, acceptedRules: val }))}
+                onChangeAccepted={(val) => {
+                  setRegData((prev) => ({ ...prev, acceptedRules: val }));
+                  if (val && errorMsg) setErrorMsg('');
+                }}
                 compact
               />
 
-              <button type="submit" className="bmsubmit" disabled={loading || !regData.acceptedRules} style={{ marginTop: '8px' }}>
-                {loading ? 'Vérification en cours...' : 'Vérifier & Postuler au Test'}
-              </button>
+              <div
+                style={{
+                  position: 'sticky',
+                  bottom: '-22px',
+                  background: 'linear-gradient(180deg, rgba(16, 16, 16, 0) 0%, var(--dark2) 24%)',
+                  paddingTop: '10px',
+                  paddingBottom: '4px',
+                  zIndex: 5
+                }}
+              >
+                <button
+                  type="submit"
+                  className="bmsubmit"
+                  disabled={loading}
+                  style={{
+                    marginTop: 0,
+                    background: regData.acceptedRules
+                      ? 'linear-gradient(90deg, #cc2222 0%, #e60000 100%)'
+                      : '#ffffff',
+                    color: regData.acceptedRules ? '#ffffff' : '#080808',
+                    border: regData.acceptedRules ? '1px solid #ff4d4d' : 'none',
+                    cursor: loading ? 'wait' : 'pointer',
+                    boxShadow: '0 6px 20px rgba(0, 0, 0, 0.55)'
+                  }}
+                >
+                  {loading ? 'Vérification en cours...' : 'Rejoindre & Postuler au Test'}
+                </button>
+              </div>
             </form>
           </div>
         )}

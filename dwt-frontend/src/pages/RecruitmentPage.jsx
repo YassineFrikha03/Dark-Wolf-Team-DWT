@@ -783,13 +783,36 @@ const RecruitmentPage = ({ onBackToSite }) => {
               {/* Reglement officiel obligatoire avant recrutement */}
               <TeamRulesChecklistCard
                 acceptedRules={formData.acceptedRules}
-                onChangeAccepted={(val) => setFormData((prev) => ({ ...prev, acceptedRules: val }))}
+                onChangeAccepted={(val) => {
+                  setFormData((prev) => ({ ...prev, acceptedRules: val }));
+                  if (val && errorMsg) setErrorMsg('');
+                }}
               />
+
+              {errorMsg && (
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    background: 'rgba(230, 0, 0, 0.15)',
+                    border: '1px solid #cc2222',
+                    color: '#ff6666',
+                    fontSize: '13px',
+                    marginBottom: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px'
+                  }}
+                >
+                  <Info size={16} />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
 
               {/* Bouton de soumission */}
               <button
                 type="submit"
-                disabled={loading || !formData.acceptedRules}
+                disabled={loading}
                 style={{
                   width: '100%',
                   background: 'linear-gradient(90deg, #cc2222 0%, #e60000 100%)',
@@ -802,6 +825,7 @@ const RecruitmentPage = ({ onBackToSite }) => {
                   letterSpacing: '1.5px',
                   textTransform: 'uppercase',
                   cursor: loading ? 'not-allowed' : 'pointer',
+                  opacity: formData.acceptedRules ? 1 : 0.9,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -811,7 +835,7 @@ const RecruitmentPage = ({ onBackToSite }) => {
                 }}
               >
                 <Send size={18} />
-                {loading ? 'Transmission du dossier en cours...' : 'Envoyer ma Candidature'}
+                {loading ? 'Transmission du dossier en cours...' : 'Rejoindre & Envoyer ma Candidature'}
               </button>
             </form>
           </div>

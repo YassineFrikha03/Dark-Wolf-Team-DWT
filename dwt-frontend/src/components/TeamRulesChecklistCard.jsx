@@ -52,20 +52,20 @@ const TeamRulesChecklistCard = ({ acceptedRules, onChangeAccepted, compact = fal
         background: 'rgba(15, 23, 42, 0.85)',
         border: acceptedRules ? '1px solid rgba(34, 197, 94, 0.55)' : '1px solid rgba(230, 0, 0, 0.45)',
         borderRadius: '10px',
-        padding: compact ? '12px' : '16px',
-        margin: compact ? '12px 0' : '18px 0'
+        padding: compact ? '10px 12px' : '16px',
+        margin: compact ? '10px 0' : '18px 0'
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: compact ? '8px' : '10px' }}>
         <Shield size={16} color="#ef4444" />
-        <strong style={{ fontSize: compact ? '12px' : '13px', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+        <strong style={{ fontSize: compact ? '11.5px' : '13px', color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Reglement Officiel & Charte Dark Wolf Team (Obligatoire)
         </strong>
       </div>
 
       <div
         style={{
-          maxHeight: compact ? '155px' : '230px',
+          maxHeight: compact ? '110px' : '230px',
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',
