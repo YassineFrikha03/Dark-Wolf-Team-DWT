@@ -27,6 +27,24 @@ const generateToken = (id) => {
   });
 };
 
+const readLiveAdminEmail = () => {
+  try {
+    const envPath = path.join(__dirname, '..', '.env');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      const match = content.match(/^ADMIN_EMAIL\s*=\s*(.+)$/m);
+      if (match && match[1]) {
+        const cleaned = match[1].trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+        if (cleaned) {
+          process.env.ADMIN_EMAIL = cleaned;
+          return cleaned;
+        }
+      }
+    }
+  } catch (_) {}
+  return String(process.env.ADMIN_EMAIL || '').trim().replace(/^["']|["']$/g, '').toLowerCase();
+};
+
 const splitRealNameParts = (rawRealName = '', gamertag = '') => {
   const cleanFull = String(rawRealName || '').trim().replace(/\s+/g, ' ');
   const cleanTag = String(gamertag || '').trim().toLowerCase();
@@ -288,6 +306,18 @@ const login = async (req, res, next) => {
       });
     }
 
+    // Synchronisation automatique du rôle admin si l'email correspond à ADMIN_EMAIL dans .env
+    const configuredAdminEmail = readLiveAdminEmail();
+    if (
+      configuredAdminEmail &&
+      user.email &&
+      user.email.toLowerCase().trim() === configuredAdminEmail &&
+      user.role !== 'admin'
+    ) {
+      user.role = 'admin';
+      clearAuthUserCache(user._id);
+    }
+
     // Mise à jour de la dernière connexion
     user.lastLogin = new Date();
     await user.save({ validateBeforeSave: false });
@@ -349,6 +379,17 @@ const getMe = async (req, res, next) => {
     const user = await User.findById(req.user.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
+    }
+    const configuredAdminEmail = readLiveAdminEmail();
+    if (
+      configuredAdminEmail &&
+      user.email &&
+      user.email.toLowerCase().trim() === configuredAdminEmail &&
+      user.role !== 'admin'
+    ) {
+      user.role = 'admin';
+      await user.save({ validateBeforeSave: false });
+      clearAuthUserCache(user._id);
     }
     const userObj = user.toObject();
     const parsedName = splitRealNameParts(userObj.realName, userObj.gamertag);
@@ -806,8 +847,8 @@ const googleAuthCallback = async (req, res) => {
       ]
     });
 
-    const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
-    const isMatchingAdmin = Boolean(adminEmail && profile.email.toLowerCase() === adminEmail);
+    const adminEmail = readLiveAdminEmail();
+    const isMatchingAdmin = Boolean(adminEmail && profile.email.toLowerCase().trim() === adminEmail);
 
     if (user) {
       user.googleId = profile.id;
