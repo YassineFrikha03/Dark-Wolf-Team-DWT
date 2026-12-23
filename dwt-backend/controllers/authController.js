@@ -1,8 +1,11 @@
+const fs = require('fs');
+const path = require('path');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
 const Player = require('../models/Player');
 const Application = require('../models/Application');
+const { clearAuthUserCache } = require('../middlewares/auth');
 const generateSecurityCode = require('../utils/generateCode');
 const {
   validateUnifiedNickname,
@@ -803,8 +806,8 @@ const googleAuthCallback = async (req, res) => {
       ]
     });
 
-    const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase();
-    const isMatchingAdmin = profile.email.toLowerCase() === adminEmail || profile.email.toLowerCase() === 'yassinefrikha0@gmail.com';
+    const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+    const isMatchingAdmin = Boolean(adminEmail && profile.email.toLowerCase() === adminEmail);
 
     if (user) {
       user.googleId = profile.id;
@@ -1076,6 +1079,176 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
+// @desc    Obtenir la configuration des comptes administrateurs et l'email système d'alerte
+// @route   GET /api/auth/admin-settings
+// @access  Privé (Admin uniquement)
+const getAdminSettings = async (req, res, next) => {
+  try {
+    const adminAccounts = await User.find(
+      { role: 'admin' },
+      'gamertag email realName firstName lastName phone avatar isActive lastLogin createdAt'
+    ).sort({ createdAt: 1 });
+
+    res.status(200).json({
+      success: true,
+      currentAdminId: req.user._id,
+      adminAccounts,
+      systemEmailConfig: {
+        adminAlertEmail: process.env.ADMIN_EMAIL || '',
+        smtpSenderEmail: process.env.EMAIL_USER || ''
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Modifier l'adresse email (et/ou identifiants) d'un compte administrateur + email d'alerte système
+// @route   PUT /api/auth/admin-settings
+// @access  Privé (Admin uniquement)
+const updateAdminSettings = async (req, res, next) => {
+  try {
+    const {
+      targetAdminId,
+      newEmail,
+      gamertag,
+      currentPassword,
+      newPassword,
+      syncSystemAdminEmail
+    } = req.body;
+
+    if (!currentPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Veuillez saisir votre mot de passe administrateur actuel pour confirmer cette modification.'
+      });
+    }
+
+    const actingAdmin = await User.findById(req.user.id).select('+password');
+    if (!actingAdmin || actingAdmin.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Accès réservé aux administrateurs.'
+      });
+    }
+
+    const isPwdValid = await actingAdmin.matchPassword(String(currentPassword).trim());
+    if (!isPwdValid) {
+      return res.status(401).json({
+        success: false,
+        message: 'Mot de passe administrateur actuel incorrect.'
+      });
+    }
+
+    const targetId = targetAdminId || actingAdmin._id;
+    const targetAdmin = await User.findById(targetId).select('+password');
+    if (!targetAdmin || targetAdmin.role !== 'admin') {
+      return res.status(404).json({
+        success: false,
+        message: 'Compte administrateur cible introuvable.'
+      });
+    }
+
+    let cleanEmail = targetAdmin.email;
+    if (newEmail !== undefined && String(newEmail).trim() !== '') {
+      cleanEmail = String(newEmail).trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Veuillez fournir une adresse email valide.'
+        });
+      }
+
+      if (cleanEmail !== targetAdmin.email.toLowerCase()) {
+        const existingEmailUser = await User.findOne({
+          _id: { $ne: targetAdmin._id },
+          email: cleanEmail
+        });
+        if (existingEmailUser) {
+          return res.status(400).json({
+            success: false,
+            message: `Cette adresse email (${cleanEmail}) est déjà associée au compte "${existingEmailUser.gamertag}".`
+          });
+        }
+        targetAdmin.email = cleanEmail;
+      }
+    }
+
+    if (gamertag !== undefined && String(gamertag).trim() !== '') {
+      const cleanTag = String(gamertag).trim();
+      if (cleanTag.toLowerCase() !== targetAdmin.gamertag.toLowerCase()) {
+        const escaped = cleanTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const existingTagUser = await User.findOne({
+          _id: { $ne: targetAdmin._id },
+          gamertag: { $regex: new RegExp(`^${escaped}$`, 'i') }
+        });
+        if (existingTagUser) {
+          return res.status(400).json({
+            success: false,
+            message: `Ce pseudo (${cleanTag}) est déjà utilisé par un autre compte.`
+          });
+        }
+      }
+      targetAdmin.gamertag = cleanTag;
+    }
+
+    if (newPassword !== undefined && String(newPassword).trim() !== '') {
+      if (String(newPassword).trim().length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: 'Le nouveau mot de passe doit contenir au moins 6 caractères.'
+        });
+      }
+      targetAdmin.password = String(newPassword).trim();
+    }
+
+    await targetAdmin.save();
+    clearAuthUserCache(targetAdmin._id);
+    clearAuthUserCache(actingAdmin._id);
+
+    // Synchroniser optionnellement ADMIN_EMAIL en mémoire et dans .env pour recevoir les alertes officielles
+    if (syncSystemAdminEmail && cleanEmail) {
+      process.env.ADMIN_EMAIL = cleanEmail;
+      try {
+        const envPath = path.join(__dirname, '..', '.env');
+        if (fs.existsSync(envPath)) {
+          let envContent = fs.readFileSync(envPath, 'utf8');
+          if (/^ADMIN_EMAIL=/m.test(envContent)) {
+            envContent = envContent.replace(/^ADMIN_EMAIL=.*$/m, `ADMIN_EMAIL=${cleanEmail}`);
+          } else {
+            envContent = `${envContent.trimEnd()}\nADMIN_EMAIL=${cleanEmail}\n`;
+          }
+          fs.writeFileSync(envPath, envContent, 'utf8');
+        }
+      } catch (envErr) {
+        console.error('Avertissement mise à jour .env ADMIN_EMAIL :', envErr.message);
+      }
+    }
+
+    const updatedAdmins = await User.find(
+      { role: 'admin' },
+      'gamertag email realName firstName lastName phone avatar isActive lastLogin createdAt'
+    ).sort({ createdAt: 1 });
+
+    const updatedTargetObj = targetAdmin.toObject();
+    delete updatedTargetObj.password;
+
+    return res.status(200).json({
+      success: true,
+      message: `Email et paramètres du compte administrateur (${targetAdmin.gamertag} -> ${targetAdmin.email}) mis à jour avec succès.`,
+      updatedAdmin: updatedTargetObj,
+      isCurrentSessionAdmin: String(targetAdmin._id) === String(actingAdmin._id),
+      adminAccounts: updatedAdmins,
+      systemEmailConfig: {
+        adminAlertEmail: process.env.ADMIN_EMAIL || '',
+        smtpSenderEmail: process.env.EMAIL_USER || ''
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   register,
   login,
@@ -1083,6 +1256,8 @@ module.exports = {
   updateProfile,
   updateAvatar,
   changePassword,
+  getAdminSettings,
+  updateAdminSettings,
   forgotPassword,
   verifyResetCode,
   resetPassword,

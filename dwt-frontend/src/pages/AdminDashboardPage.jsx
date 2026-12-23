@@ -76,6 +76,7 @@ import MatchHighlightsAdminSection from '../components/MatchHighlightsAdminSecti
 import GiftsAdminSection from '../components/GiftsAdminSection';
 import CredentialRequestsAdminSection from '../components/CredentialRequestsAdminSection';
 import ModerationAdminSection from '../components/ModerationAdminSection';
+import AdminSettingsSection from '../components/AdminSettingsSection';
 import MatchCandidatePicker from '../components/MatchCandidatePicker';
 import MatchInvitationsModal from '../components/MatchInvitationsModal';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -8385,15 +8386,9 @@ const AdminDashboardPage = ({ onBackToSite, onLogout }) => {
 
           {/* TAB 7: PARAMETRES */}
           {activeNav === 'Paramètres' && (
-            <div className="dash-card">
-              <div className="dash-card-header">
-                <span className="dash-card-title">Paramètres de la Plateforme</span>
-              </div>
-              <p style={{ color: '#94a3b8', fontSize: '14px', lineHeight: '1.6' }}>
-                Plateforme Dark Wolf Team connectée à la base de données MongoDB.<br />
-                Comptes administrateurs et joueurs protégés. Système de notifications et messagerie instantanée actifs.
-              </p>
-            </div>
+            <SectionErrorBoundary sectionTitle="Paramètres Administrateur">
+              <AdminSettingsSection showToast={showToast} />
+            </SectionErrorBoundary>
           )}
 
         </main>
