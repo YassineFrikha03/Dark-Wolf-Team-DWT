@@ -143,6 +143,7 @@ const getYesterdayDateKey = (now = new Date()) => {
 
 // Assurer la présence des missions par défaut
 const ensureDefaultMissions = async () => {
+  if (process.env.AUTO_SEED_DEFAULTS !== 'true') return;
   const count = await Mission.countDocuments();
   if (count === 0) {
     await Mission.insertMany(DEFAULT_MISSIONS);

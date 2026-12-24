@@ -48,8 +48,8 @@ router.get('/', async (req, res, next) => {
   try {
     let slides = await Slide.find().sort({ order: 1, createdAt: -1 });
 
-    // Auto-seed si la collection est vide
-    if (slides.length === 0) {
+    // Auto-seed uniquement si AUTO_SEED_DEFAULTS est activé
+    if (slides.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       slides = await Slide.insertMany(defaultSlides);
     }
 

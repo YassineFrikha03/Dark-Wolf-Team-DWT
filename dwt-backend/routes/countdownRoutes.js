@@ -28,7 +28,7 @@ router.get('/', async (req, res, next) => {
         countdown = anyCountdown;
         countdown.isActive = true;
         await countdown.save();
-      } else {
+      } else if (process.env.AUTO_SEED_DEFAULTS === 'true') {
         // Créer l'événement par défaut
         countdown = await Countdown.create(defaultEvent);
       }
@@ -50,7 +50,7 @@ router.get('/all', async (req, res, next) => {
   try {
     let events = await Countdown.find().sort({ createdAt: -1 });
 
-    if (events.length === 0) {
+    if (events.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       const created = await Countdown.create(defaultEvent);
       events = [created];
     }

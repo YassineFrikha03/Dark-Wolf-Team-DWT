@@ -92,8 +92,8 @@ router.get('/', async (req, res, next) => {
   try {
     let videos = await Video.find().sort({ order: 1, createdAt: -1 });
 
-    // Auto-seed si la collection est vide
-    if (videos.length === 0) {
+    // Auto-seed uniquement si AUTO_SEED_DEFAULTS est activé
+    if (videos.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       videos = await Video.insertMany(defaultVideos);
     }
 

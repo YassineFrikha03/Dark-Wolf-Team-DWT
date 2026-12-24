@@ -67,6 +67,7 @@ const DEFAULT_TEAM_RULES = [
 
 let seedPromise = null;
 const ensureDefaultRulesSeeded = async () => {
+  if (process.env.AUTO_SEED_DEFAULTS !== 'true') return;
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
     try {

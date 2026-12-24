@@ -322,7 +322,7 @@ router.get('/', async (req, res, next) => {
   try {
     let sponsors = await Sponsor.find().sort({ order: 1, createdAt: 1 });
 
-    if (sponsors.length === 0) {
+    if (sponsors.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       sponsors = await Sponsor.insertMany(defaultSponsors);
     }
 

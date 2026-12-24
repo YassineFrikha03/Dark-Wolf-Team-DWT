@@ -240,6 +240,7 @@ const DEFAULT_GEAR = [
 
 // Seed automatique si la collection est vide
 const autoSeedIfEmpty = async () => {
+  if (process.env.AUTO_SEED_DEFAULTS !== 'true') return;
   try {
     const count = await CustomGear.countDocuments();
     if (count === 0) {

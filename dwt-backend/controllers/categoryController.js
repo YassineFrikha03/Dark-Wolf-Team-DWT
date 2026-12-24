@@ -17,8 +17,8 @@ const getCategories = async (req, res, next) => {
   try {
     let categories = await Category.find().sort({ name: 1 });
     
-    // Si la collection est vide, initialiser avec les catégories de base
-    if (categories.length === 0) {
+    // Si la collection est vide et AUTO_SEED_DEFAULTS activé, initialiser avec les catégories de base
+    if (categories.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       await Category.insertMany(DEFAULT_CATEGORIES);
       categories = await Category.find().sort({ name: 1 });
     }

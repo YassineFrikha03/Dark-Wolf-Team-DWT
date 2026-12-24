@@ -100,8 +100,8 @@ const getGames = async (req, res) => {
   try {
     let games = await Game.find().sort({ order: 1, createdAt: 1 });
 
-    // Si la collection est vide, initialiser avec les jeux par défaut
-    if (games.length === 0) {
+    // Si la collection est vide et AUTO_SEED_DEFAULTS activé, initialiser avec les jeux par défaut
+    if (games.length === 0 && process.env.AUTO_SEED_DEFAULTS === 'true') {
       await Game.insertMany(defaultGames);
       games = await Game.find().sort({ order: 1, createdAt: 1 });
     }
